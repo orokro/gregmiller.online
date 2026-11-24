@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { ThreeManager } from '../utils/ThreeManager';
 import { LilyGroup } from './includes/LilyGroup';
 import { PondElements } from './includes/PondElements';
+import { RegionLightRig } from './includes/RegionLightRig';
 
 // our app
 import { KoiSystem } from './includes/KoiSystem';
@@ -54,12 +55,8 @@ export class KoiPondTheme {
 		// true when the theme is ready
 		this.isReady = false;
 
-		// store our lights
-		this.camLight = null;
-		this.rimLightL = null;
-		this.rimLightR = null;
-		this.fillLight = null;
-		this.backLight = null;
+		// our lights (key + rims, follow the render region)
+		this.lightRig = null;
 
 		// reference to our water plane once it's created
 		this.waterPlane = null;
@@ -139,6 +136,7 @@ export class KoiPondTheme {
 				waterDirX: { value: 1.0 },
 				waterDirY: { value: 1.0 },
 				scrollY: { value: 0.0 },
+				isOrtho: { value: 0.0 },
 				envMap: { value: null },
 				envMapIntensity: { value: 0.1 },
 				sunColor: { value: new THREE.Color(0xAAAAAA) },
@@ -170,7 +168,7 @@ export class KoiPondTheme {
 	buildThemeLighting(manager) {
 
 		// set our environment map for this theme
-		manager.setEnvironmentTexture('/env/brown_photostudio_02_2k.hdr', 0.65);
+		manager.setEnvironmentTexture('/env/brown_photostudio_02_1k.hdr', 0.65);
 
 		// enable or disable the mouse-light feature
 		manager.enableMouseLight(false);
@@ -180,41 +178,12 @@ export class KoiPondTheme {
 		manager.renderer.toneMapping = THREE.ACESFilmicToneMapping;
 		manager.renderer.toneMappingExposure = 1.0;
 
-		// Add a directional light as main shadow caster
-		this.camLight = new THREE.DirectionalLight(0xffffff, 3.0);
-		this.camLight.position.set(-300, 500, 500);
-		this.camLight.castShadow = true;
-		manager.scene.add(this.camLight);
-		manager.scene.add(this.camLight.target);
-		this.camLight.target.position.set(-500, 400, 0);
-
-		// Add some rim lights to make the glass pop more
-		this.rimLightL = new THREE.PointLight(0xffffff, 5000, 4000);
-		this.rimLightL.position.set(-180, 10, 0);
-		manager.scene.add(this.rimLightL);
-
-		this.rimLightR = new THREE.PointLight(0xffffff, 5000, 4000);
-		this.rimLightR.position.set(280, 50, 0);
-		manager.scene.add(this.rimLightR);
-
-		// --- SHADOW CONFIGURATION ---
-		const d = 2500;
-		this.camLight.shadow.camera.left = -d;
-		this.camLight.shadow.camera.right = d;
-		this.camLight.shadow.camera.top = d;
-		this.camLight.shadow.camera.bottom = -d;
-
-		this.camLight.shadow.camera.near = 1;
-		this.camLight.shadow.camera.far = 5000;
-
-		this.camLight.shadow.bias = 0; // Reset bias
-		this.camLight.shadow.mapSize.width = 2048 * 2;
-		this.camLight.shadow.mapSize.height = 2048 * 2;
-
-		// Reduce shadow acne without needing a bias
-		this.camLight.shadow.normalBias = 0.05;
-		this.camLight.shadow.radius = 4;
-		this.camLight.shadow.needsUpdate = true;
+		// key + rim lights that follow the region being rendered (see RegionLightRig)
+		this.lightRig = new RegionLightRig(manager, {
+			keyIntensity: 3.0,
+			keyOffset: new THREE.Vector3(200, 100, 500),
+			rimLights: true,
+		});
 
 		// Ensure renderer settings are correct
 		manager.renderer.shadowMap.enabled = true;
@@ -229,29 +198,39 @@ export class KoiPondTheme {
 	 */
 	buildWater(manager) {
 
-		// Create Geometry & water mesh
-		const geometry = new THREE.PlaneGeometry(10, 10);
+		// Create Geometry & water mesh (unit plane, sized to the page in _sizeWater)
+		const geometry = new THREE.PlaneGeometry(1, 1);
 		this.waterPlane = new THREE.Mesh(geometry, this.waterMaterial);
 		this.waterPlane.renderOrder = 100; // Render after everything else so we can read depth
 
-		// get reference to the plane that covers the screen (not the background plane)
-		// get the registered element data for the background cover component or GTFO if doesn't exist
-		const data = manager.getRegisteredElementByName('main_frame_ref');
+		// the pond is in page space: it covers the whole background cover, so it scrolls with
+		// the page for free (it used to hang off the screen-fixed main_frame_ref)
+		const data = manager.getRegisteredElementByName('app-cover-bg');
 		if (!data)
 			return;
 
-		// add the plane to our center empty
 		data.empties.center.add(this.waterPlane);
+		this._sizeWater(manager);
+	}
 
-		// rotate it flat like a pond, and position it deeper into the scene
-		// this.waterPlane.rotation.x = -Math.PI / 2;
-		this.waterPlane.position.x = 0;
-		this.waterPlane.position.y = 0;
-		this.waterPlane.position.z = -70;
 
-		// scale the plane big enough to cover the whole screen, even on large monitors
-		const scale = 2000;
-		this.waterPlane.scale.set(scale, scale, 10);
+	/**
+	 * Sizes the water plane to the background cover (+ padding so edges never show).
+	 *
+	 * @param {ThreeManager} manager - reference to the ThreeManager instance
+	 */
+	_sizeWater(manager) {
+
+		if (!this.waterPlane)
+			return;
+
+		const data = manager.getRegisteredElementByName('app-cover-bg');
+		if (!data || !data.rect)
+			return;
+
+		const pad = 400;
+		this.waterPlane.scale.set(data.rect.width + pad * 2, data.rect.height + pad * 2, 1);
+		this.waterPlane.position.set(0, 0, -70);
 	}
 
 
@@ -266,21 +245,18 @@ export class KoiPondTheme {
 		manager.setFrameMode('active');
 
 		// set the background texture for our built-in bg plane
-		const bgTexture = manager.loadPBR('rocky-rugged-terrain', true, false, false, {});
+		const bgTexture = manager.loadPBR('rocky-rugged-terrain', true, false, false, {}, false, { ALBEDO: 'jpg' });
 		manager.setBackground(bgTexture, 200, 0.5, true);
 
 		// set up our lighting
 		this.buildThemeLighting(manager);
 
-		// Initialize depth target for foam calculations
-		this.depthTarget = new THREE.WebGLRenderTarget(manager.width, manager.height);
-		this.depthTarget.depthBuffer = true;
-		this.depthTarget.depthTexture = new THREE.DepthTexture();
+		// scene pre-pass target for the water (depth for foam + color for fake refraction);
+		// created/sized in prepareView to match whatever region is being rendered
+		this.sceneTarget = null;
 
-		// Initialize diffuse target for fake refraction
-		this.diffuseTarget = new THREE.WebGLRenderTarget(manager.width, manager.height, {
-			format: THREE.RGBAFormat,
-		});
+		// keep a reference for onResize (the manager calls it without arguments)
+		this.manager = manager;
 
 		// load our glass slice model used for boxes
 		this._loadModels(manager);
@@ -295,38 +271,16 @@ export class KoiPondTheme {
 	destroy(manager) {
 
 		// clean lights
-		if (this.camLight) {
-			manager.scene.remove(this.camLight);
-			manager.scene.remove(this.camLight.target);
-			this.camLight = null;
+		if (this.lightRig) {
+			this.lightRig.destroy(manager);
+			this.lightRig = null;
 		}
 
-		if (this.rimLightL) {
-			manager.scene.remove(this.rimLightL);
-			this.rimLightL = null;
-		}
-		if (this.rimLightR) {
-			manager.scene.remove(this.rimLightR);
-			this.rimLightR = null;
-		}
-		if (this.fillLight) {
-			manager.scene.remove(this.fillLight);
-			this.fillLight = null;
-		}
-		if (this.backLight) {
-			manager.scene.remove(this.backLight);
-			this.backLight = null;
-		}
-
-		// dispose depth target
-		if (this.depthTarget) {
-			this.depthTarget.dispose();
-			this.depthTarget = null;
-		}
-
-		if (this.diffuseTarget) {
-			this.diffuseTarget.dispose();
-			this.diffuseTarget = null;
+		// dispose the water pre-pass target
+		if (this.sceneTarget) {
+			this.sceneTarget.depthTexture.dispose();
+			this.sceneTarget.dispose();
+			this.sceneTarget = null;
 		}
 
 		// clear and reset references
@@ -553,6 +507,10 @@ export class KoiPondTheme {
 			this.pondElements.update();
 		}
 
+		// the page size may have changed
+		if (this.manager)
+			this._sizeWater(this.manager);
+
 	}
 
 
@@ -569,63 +527,93 @@ export class KoiPondTheme {
 
 	/**
 	 * Used for frame adjustments on themes that are "active" (rendered in a rAF loop).
-	 * This is where you would put any per-frame animation code for your theme, such as animating the water in our koi pond.
-	 * If your theme doesn't need per-frame updates, you can just leave this empty.
+	 * Moves the fish; the water's pre-pass happens in prepareView, per render.
 	 *
 	 * @param {ThreeManager} manager - reference to our ThreeManager instance
 	 * @param {Number} time - current performance.now() timestamp
 	 */
 	onTick(manager, time) {
 
-		if (!this.waterPlane || !this.isReady || !this.depthTarget || !this.diffuseTarget)
+		if (!this.isReady)
 			return;
 
-		if (this.koiSystem) {
+		if (this.koiSystem)
 			this.koiSystem.update(time);
+	}
+
+
+	/**
+	 * Moves the light rig to the region about to be rendered.
+	 *
+	 * @param {ThreeManager} manager - ThreeManager instance
+	 * @param {{x:number,y:number,w:number,h:number}} region - page-space region (px)
+	 * @returns {boolean} true if the shadow map must be re-rendered
+	 */
+	prepareRegion(manager, region) {
+		return this.lightRig ? this.lightRig.prepare(region) : true;
+	}
+
+
+	/**
+	 * Forces the next render to redo the shadow map.
+	 */
+	invalidateShadows() {
+		if (this.lightRig)
+			this.lightRig.invalidate();
+	}
+
+
+	/**
+	 * Right before every render (strip, tile, or underlay): render the scene without the
+	 * water into one target - its color feeds the fake refraction and its depth the foam.
+	 * Uses the manager's camera, already aimed at this region, so the water lines up with
+	 * whatever is being drawn. (This used to be two separate full-screen passes every frame.)
+	 *
+	 * @param {ThreeManager} manager - ThreeManager instance
+	 * @param {Object} view - { perspective, cameraZ, region }
+	 */
+	prepareView(manager, view) {
+
+		if (!this.waterPlane || !this.isReady)
+			return;
+
+		const renderer = manager.renderer;
+		const size = renderer.getSize(new THREE.Vector2());
+
+		// half resolution is plenty for a wobbly refraction + foam edge
+		const scale = manager.opts.halfResRefraction ? 0.5 : 0.75;
+		const w = Math.max(1, Math.floor(size.x * scale));
+		const h = Math.max(1, Math.floor(size.y * scale));
+
+		if (!this.sceneTarget) {
+			this.sceneTarget = new THREE.WebGLRenderTarget(w, h, { format: THREE.RGBAFormat });
+			this.sceneTarget.depthTexture = new THREE.DepthTexture(w, h);
+		} else if (this.sceneTarget.width !== w || this.sceneTarget.height !== h) {
+			this.sceneTarget.setSize(w, h);
 		}
 
-		// 1. Update resolution if it changed
-		const width = manager.width;
-		const height = manager.height;
-		const pixelRatio = manager.renderer.getPixelRatio();
-		const dWidth = Math.floor(width * pixelRatio);
-		const dHeight = Math.floor(height * pixelRatio);
-
-		if (this.depthTarget.width !== dWidth || this.depthTarget.height !== dHeight) {
-			this.depthTarget.setSize(dWidth, dHeight);
-			this.diffuseTarget.setSize(dWidth, dHeight);
-		}
-
-		// 2. Perform depth and diffuse pass
-		// Hide water so it doesn't write to its own depth/color buffer
+		// render the scene without the water
 		const wasVisible = this.waterPlane.visible;
 		this.waterPlane.visible = false;
 
-		// Render the scene to our targets
-		manager.renderer.setRenderTarget(this.depthTarget);
-		manager.renderer.render(manager.scene, manager.camera);
+		renderer.setRenderTarget(this.sceneTarget);
+		renderer.render(manager.scene, manager.camera);
+		renderer.setRenderTarget(null);
 
-		manager.renderer.setRenderTarget(this.diffuseTarget);
-		manager.renderer.render(manager.scene, manager.camera);
-
-		manager.renderer.setRenderTarget(null);
-
-		// Restore visibility
 		this.waterPlane.visible = wasVisible;
 
-		// 3. Update Uniforms
-		this.waterMaterial.uniforms.tDepth.value = this.depthTarget.depthTexture;
-		this.waterMaterial.uniforms.tDiffuse.value = this.diffuseTarget.texture;
-		this.waterMaterial.uniforms.cameraNear.value = manager.camera.near;
-		this.waterMaterial.uniforms.cameraFar.value = manager.camera.far;
-		this.waterMaterial.uniforms.time.value = time;
-		this.waterMaterial.uniforms.scrollY.value = manager.scrollY;
+		// uniforms
+		const u = this.waterMaterial.uniforms;
+		u.tDepth.value = this.sceneTarget.depthTexture;
+		u.tDiffuse.value = this.sceneTarget.texture;
+		u.cameraNear.value = manager.camera.near;
+		u.cameraFar.value = manager.camera.far;
+		u.isOrtho.value = manager.camera.isOrthographicCamera ? 1.0 : 0.0;
+		u.time.value = performance.now();
+		u.scrollY.value = 0.0; // the water is in page space now, waves are already locked to it
 
-		// Update envMap if it's set in the scene
-		if (manager.scene.environment && !this.waterMaterial.uniforms.envMap.value) {
-			this.waterMaterial.uniforms.envMap.value = manager.scene.environment;
-		}
-
+		if (manager.scene.environment && !u.envMap.value)
+			u.envMap.value = manager.scene.environment;
 	}
 
 }
@@ -662,6 +650,7 @@ const fragmentShader = `
 	uniform sampler2D tDiffuse;
 	uniform float cameraNear;
 	uniform float cameraFar;
+	uniform float isOrtho;
 
 	uniform float time;
 
@@ -755,7 +744,9 @@ const fragmentShader = `
 		float depthZ = texture2D(tDepth, distortedUV).x;
 		vec3 sceneColor = texture2D(tDiffuse, distortedUV).rgb;
 
-		float sceneViewZ = perspectiveDepthToViewZ(depthZ, cameraNear, cameraFar);
+		float sceneViewZ = isOrtho > 0.5
+			? orthographicDepthToViewZ(depthZ, cameraNear, cameraFar)
+			: perspectiveDepthToViewZ(depthZ, cameraNear, cameraFar);
 		float fragmentViewZ = vViewPosition.z;
 
 		// Difference in depth

@@ -112,7 +112,7 @@ export class CityTheme {
 	buildThemeLighting(manager) {
 
 		// set our environment map for this theme
-		manager.setEnvironmentTexture('/env/brown_photostudio_02_2k.hdr', 0.65);
+		manager.setEnvironmentTexture('/env/brown_photostudio_02_1k.hdr', 0.65);
 
 		// enable or disable the mouse-light feature
 		manager.enableMouseLight(false);

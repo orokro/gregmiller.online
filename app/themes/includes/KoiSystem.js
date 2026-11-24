@@ -64,14 +64,13 @@ export class KoiSystem {
 	 */
 	init() {
 
-		// add some koi to the pond
+		// add some koi to the pond, near whatever the visitor is looking at
+		// (the pond now spans the whole page, so the page center could be far away)
 		const count = 3;
 		for(let i = 0; i < count; i++) {
 
-			this.addKoi(
-				Math.random() * 1500 - 750,
-				Math.random() * 1500 - 750
-			);
+			const p = this.getRandomViewportPointInBackground(120);
+			this.addKoi(p.x, p.y);
 
 		}// next i
 	}
@@ -151,7 +150,41 @@ export class KoiSystem {
 		// clamp to avoid huge jumps (tab switch, hitch, etc)
 		dt = Math.min(dt, 0.05);
 
+		// the pond spans the whole page now: if the visitor scrolled far away from a fish,
+		// slip it back in just off-screen so it swims into view instead of taking the long way
+		this._recallStrayKoi();
+
 		this.koi.forEach(koi => koi.update(dt));
+	}
+
+
+	/**
+	 * Moves koi that ended up far outside the viewport to just outside its top/bottom edge.
+	 */
+	_recallStrayKoi() {
+
+		const b = this.getViewportBoundsInBackground(0);
+		const viewH = Math.max(1, b.maxY - b.minY);
+		const limit = viewH * 1.5;
+
+		this.koi.forEach((koi) => {
+
+			const p = koi.position;
+			const below = b.minY - p.y;
+			const above = p.y - b.maxY;
+
+			if (below < limit && above < limit)
+				return;
+
+			// re-enter from the edge closest to where it was
+			const fromBelow = below >= limit;
+			p.x = THREE.MathUtils.lerp(b.minX + 120, b.maxX - 120, Math.random());
+			p.y = fromBelow ? b.minY - 150 : b.maxY + 150;
+
+			// and give it a fresh target inside the viewport
+			if (typeof koi._enterSwimming === 'function')
+				koi._enterSwimming();
+		});
 	}
 
 }

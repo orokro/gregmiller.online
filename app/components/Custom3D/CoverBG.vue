@@ -90,6 +90,10 @@ let currentDepth = 30;
  * the paper stays locked to the page while things above it get parallax.
  * In flat renders the plane just sits behind the element (padding covers the oblique shift).
  *
+ * A theme can opt out of the lock with `static backgroundDepthParallax = true`; its ground
+ * then gets real depth (Garden does this: its grass/flowers are laid out on the plane and
+ * need it to stay put).
+ *
  * @param {Object} customRoot - { group, empties }
  * @param {ThreeManager} threeManager - manager
  * @param {Object} view - { perspective, eye, cameraZ }
@@ -99,7 +103,9 @@ function viewUpdate(customRoot, threeManager, view) {
 	if (!mesh || !planeW)
 		return;
 
-	if (!view.perspective) {
+	const realDepth = !!threeManager.currentTheme?.constructor?.backgroundDepthParallax;
+
+	if (!view.perspective || realDepth) {
 		mesh.scale.set(planeW, planeH, 1);
 		mesh.position.set(0, 0, -currentDepth);
 		return;

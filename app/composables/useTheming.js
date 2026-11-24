@@ -12,11 +12,10 @@ import { computed, nextTick, ref, shallowRef } from 'vue';
 import { useThree } from './useThree';
 
 // theme imports
+import { DebugTheme } from '../themes/DebugTheme';
 import { GlassTheme } from '../themes/GlassTheme';
-// not yet ported to the new engine (see addTheme calls below):
-// import { DebugTheme } from '../themes/DebugTheme';
-// import { KoiPondTheme } from '../themes/KoiPondTheme';
-// import { GardenTheme } from '../themes/GardenTheme';
+import { KoiPondTheme } from '../themes/KoiPondTheme';
+import { GardenTheme } from '../themes/GardenTheme';
 
 // our current theme
 const currentTheme = shallowRef(null);
@@ -181,15 +180,12 @@ const setThemeStyles = (newStyles) => {
 }
 
 
-// add our initial themes
-// Only themes ported to the document-anchored ThreeManager are listed. The others are kept
-// in the repo but hidden until they're ported (they assume a screen-space camera, and
-// Koi Pond / Garden animate every frame).
+// add our initial themes (all ported to the document-anchored ThreeManager;
+// GlassThemeOld is left out - it targets the old screen-space engine)
+addTheme('Debug Theme', DebugTheme);
 addTheme('Glass Theme', GlassTheme);
-// TODO: port to the new engine, then re-enable:
-// addTheme('Debug Theme', DebugTheme);
-// addTheme('Koi Pond Theme', KoiPondTheme);
-// addTheme('Garden Theme', GardenTheme);
+addTheme('Koi Pond Theme', KoiPondTheme);
+addTheme('Garden Theme', GardenTheme);
 
 
 // save our initial theme

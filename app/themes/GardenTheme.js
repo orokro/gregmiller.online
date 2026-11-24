@@ -7,11 +7,16 @@
 
 import * as THREE from 'three';
 import { GardenSystem } from './includes/Garden/GardenSystem';
+import { RegionLightRig } from './includes/RegionLightRig';
 
 export class GardenTheme {
 
 	// whether to show side items (decorations on the left/right of the content)
 	static showSideItems = false;
+
+	// the ground gets real depth (parallax) instead of being locked to the page:
+	// grass and flowers are laid out on the ground plane, so it has to stay put
+	static backgroundDepthParallax = true;
 
 	// static theme colors for UI elements
 	static themeColors = {
@@ -132,28 +137,20 @@ export class GardenTheme {
 	}
 
 	buildThemeLighting(manager) {
-		manager.setEnvironmentTexture('/env/brown_photostudio_02_2k.hdr', 1.2);
+		manager.setEnvironmentTexture('/env/brown_photostudio_02_1k.hdr', 1.2);
 		manager.enableMouseLight(false);
 		manager.renderer.physicallyCorrectLights = true;
 		manager.renderer.toneMapping = THREE.ACESFilmicToneMapping;
 		manager.renderer.toneMappingExposure = 1.0;
 
-		this.camLight = new THREE.DirectionalLight(0xffffff, 3.0);
-		this.camLight.position.set(-300, 500, 500);
-		this.camLight.castShadow = true;
-		manager.scene.add(this.camLight);
-
-		// Shadow config matching KoiPond's large scale
-		const d = 2500;
-		this.camLight.shadow.camera.left = -d;
-		this.camLight.shadow.camera.right = d;
-		this.camLight.shadow.camera.top = d;
-		this.camLight.shadow.camera.bottom = -d;
-		this.camLight.shadow.camera.near = 1;
-		this.camLight.shadow.camera.far = 5000;
-		this.camLight.shadow.mapSize.width = 2048;
-		this.camLight.shadow.mapSize.height = 2048;
-		this.camLight.shadow.normalBias = 0.05;
+		// key light that follows the region being rendered (see RegionLightRig).
+		// It used to sit at (-300,500,500) aiming at the screen center; same offset here.
+		this.lightRig = new RegionLightRig(manager, {
+			keyIntensity: 3.0,
+			keyOffset: new THREE.Vector3(-300, 500, 500),
+			rimLights: false,
+			radius: 1,
+		});
 
 		manager.renderer.shadowMap.enabled = true;
 		manager.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -284,6 +281,10 @@ export class GardenTheme {
 	}
 
 	destroy(manager) {
+		if (this.lightRig) {
+			this.lightRig.destroy(manager);
+			this.lightRig = null;
+		}
 		if (this.gardenSystem) {
 			this.gardenSystem.destroy();
 			manager.scene.remove(this.gardenSystem);
@@ -291,6 +292,27 @@ export class GardenTheme {
 		}
 		this.isReady = false;
 	}
+
+	/**
+	 * Moves the light rig to the region about to be rendered.
+	 *
+	 * @param {ThreeManager} manager - ThreeManager instance
+	 * @param {{x:number,y:number,w:number,h:number}} region - page-space region (px)
+	 * @returns {boolean} true if the shadow map must be re-rendered
+	 */
+	prepareRegion(manager, region) {
+		return this.lightRig ? this.lightRig.prepare(region) : true;
+	}
+
+
+	/**
+	 * Forces the next render to redo the shadow map.
+	 */
+	invalidateShadows() {
+		if (this.lightRig)
+			this.lightRig.invalidate();
+	}
+
 
 	onResize() {}
 	onScroll() {}

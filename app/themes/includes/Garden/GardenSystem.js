@@ -588,6 +588,15 @@ export class GardenSystem extends THREE.Object3D {
             block.updateAnimation(time);
 
 		// update butterflies animation
+        // the garden spans the whole page now: if the visitor scrolled far away from a
+        // butterfly, put it back in its lane on screen instead of letting it fly the long way
+        this.butterflies.forEach(b => {
+            const lane = b.getLaneBounds();
+            const viewH = Math.max(1, lane.maxY - lane.minY);
+            if (b.position.y < lane.minY - viewH * 1.5 || b.position.y > lane.maxY + viewH * 1.5)
+                b.initPosition();
+        });
+
         this.butterflies.forEach(b => b.update(time, dt));
     }
 

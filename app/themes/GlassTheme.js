@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { ThreeManager } from '../utils/ThreeManager';
 import { Object3D } from 'three';
+import { RegionLightRig } from './includes/RegionLightRig';
 
 export class GlassTheme {
 
@@ -46,12 +47,8 @@ export class GlassTheme {
 		this.sliceTemplates = {};
 		this.sliceSizes = {};
 
-		// store our lights
-		this.camLight = null;
-		this.rimLightL = null;
-		this.rimLightR = null;
-		this.fillLight = null;
-		this.backLight = null;
+		// our lights (key + rims, follow the render region)
+		this.lightRig = null;
 
 		// Temp vectors to avoid per-frame allocations
 		this._vTL = new THREE.Vector3();
@@ -120,7 +117,7 @@ export class GlassTheme {
 	buildThemeLighting(manager) {
 
 		// set our environment map for this theme
-		manager.setEnvironmentTexture('/env/brown_photostudio_02_2k.hdr', 0.65);
+		manager.setEnvironmentTexture('/env/brown_photostudio_02_1k.hdr', 0.65);
 
 		// enable or disable the mouse-light feature
 		manager.enableMouseLight(false);
@@ -130,41 +127,14 @@ export class GlassTheme {
 		manager.renderer.toneMapping = THREE.ACESFilmicToneMapping;
 		manager.renderer.toneMappingExposure = 1.0;
 
-		// Add a directional light as main shadow caster.
-		// Its position is set per render region in prepareRegion() (the page is now rendered
-		// in document space, so "relative to the screen" means "relative to the region").
-		this.camLight = new THREE.DirectionalLight(0xffffff, 3.0);
-		this.camLight.castShadow = true;
-		manager.scene.add(this.camLight);
-		manager.scene.add(this.camLight.target);
-
-		// light offsets, relative to the center of the region being rendered
-		// (key light was at (-300,500,500) aiming at (-500,400,0) relative to the screen)
-		this.keyLightOffset = new THREE.Vector3(200, 100, 500);
-		this.rimOffsetL = new THREE.Vector3(-180, 10, 0);
-		this.rimOffsetR = new THREE.Vector3(280, 50, 0);
-
-		// Add some rim lights to make the glass pop more
-		this.rimLightL = new THREE.PointLight(0xffffff, 5000, 4000);
-		manager.scene.add(this.rimLightL);
-
-		this.rimLightR = new THREE.PointLight(0xffffff, 5000, 4000);
-		manager.scene.add(this.rimLightR);
-
-		// --- SHADOW CONFIGURATION ---
-		// The frustum is fitted to each render region in prepareRegion(), so 2048 gives about
-		// the same texel density the old 4096 map had over a fixed ±2500 box.
-		this.camLight.shadow.camera.near = 1;
-		this.camLight.shadow.camera.far = 3000;
-		this.camLight.shadow.bias = 0;
-		this.camLight.shadow.mapSize.width = 2048;
-		this.camLight.shadow.mapSize.height = 2048;
-
-		// Reduce shadow acne without needing a bias
-		this.camLight.shadow.normalBias = 0.05;
-		this.camLight.shadow.radius = 4;
-		this.camLight.shadow.needsUpdate = true;
-		this._shadowKey = null;
+		// key + rim lights that follow the region being rendered (see RegionLightRig).
+		// key light was at (-300,500,500) aiming at (-500,400,0) relative to the screen,
+		// rim lights at (-180,10,0) and (280,50,0); the rig keeps those offsets.
+		this.lightRig = new RegionLightRig(manager, {
+			keyIntensity: 3.0,
+			keyOffset: new THREE.Vector3(200, 100, 500),
+			rimLights: true,
+		});
 
 		// Ensure renderer settings are correct
 		manager.renderer.shadowMap.enabled = true;
@@ -203,32 +173,13 @@ export class GlassTheme {
 	destroy(manager) {
 
 		// clean lights
-		if (this.camLight) {
-			manager.scene.remove(this.camLight);
-			manager.scene.remove(this.camLight.target);
-			this.camLight = null;
-		}
-
-		if (this.rimLightL) {
-			manager.scene.remove(this.rimLightL);
-			this.rimLightL = null;
-		}
-		if (this.rimLightR) {
-			manager.scene.remove(this.rimLightR);
-			this.rimLightR = null;
-		}
-		if (this.fillLight) {
-			manager.scene.remove(this.fillLight);
-			this.fillLight = null;
-		}
-		if (this.backLight) {
-			manager.scene.remove(this.backLight);
-			this.backLight = null;
+		if (this.lightRig) {
+			this.lightRig.destroy(manager);
+			this.lightRig = null;
 		}
 
 		// clear and reset references
 		this.isReady = false;
-		this._shadowKey = null;
 		this.sliceTemplates = {};
 		this.sliceSizes = {};
 		this._didCopyMaps = false;
@@ -729,40 +680,7 @@ export class GlassTheme {
 	 * @returns {boolean} true if the shadow map must be re-rendered
 	 */
 	prepareRegion(manager, region) {
-
-		if (!this.camLight)
-			return true;
-
-		const cx = region.x + region.w / 2;
-		const cy = -(region.y + region.h / 2);
-
-		// rim lights follow the region every time (cheap, no shadows)
-		this.rimLightL.position.set(cx, cy, 0).add(this.rimOffsetL);
-		this.rimLightR.position.set(cx, cy, 0).add(this.rimOffsetR);
-
-		// key light rig snapped to a grid
-		const step = 600;
-		const ax = Math.round(cx / step) * step;
-		const ay = Math.round(cy / step) * step;
-		const half = Math.ceil((Math.max(region.w, region.h) / 2 + 300 + step) / 100) * 100;
-
-		const key = `${ax},${ay},${half}`;
-		if (key === this._shadowKey)
-			return false;
-		this._shadowKey = key;
-
-		this.camLight.target.position.set(ax, ay, 0);
-		this.camLight.position.set(ax, ay, 0).add(this.keyLightOffset);
-		this.camLight.target.updateMatrixWorld();
-
-		const sc = this.camLight.shadow.camera;
-		sc.left = -half;
-		sc.right = half;
-		sc.top = half;
-		sc.bottom = -half;
-		sc.updateProjectionMatrix();
-
-		return true;
+		return this.lightRig ? this.lightRig.prepare(region) : true;
 	}
 
 
@@ -770,7 +688,8 @@ export class GlassTheme {
 	 * Forces the next render to redo the shadow map (geometry or settings changed).
 	 */
 	invalidateShadows() {
-		this._shadowKey = null;
+		if (this.lightRig)
+			this.lightRig.invalidate();
 	}
 
 

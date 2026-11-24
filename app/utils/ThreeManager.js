@@ -500,9 +500,10 @@ export class ThreeManager {
 	 * @param {boolean} metal - whether to expect a metalness map
 	 * @param {Object} options - additional options for the material
 	 * @param {boolean} noCache - if true, forces a reload of the material instead of using the cache
+	 * @param {Object} formats - file extension per map, e.g. { ALBEDO: 'jpg' } (default png)
 	 * @returns {THREE.MeshStandardMaterial}
 	 */
-	loadPBR(baseName, normal = false, smooth = false, metal = false, options = {}, noCache = false) {
+	loadPBR(baseName, normal = false, smooth = false, metal = false, options = {}, noCache = false, formats = {}) {
 
 		if (!this.materialCache)
 			this.materialCache = new Map();
@@ -513,28 +514,29 @@ export class ThreeManager {
 		const loader = new THREE.TextureLoader();
 		const path = `/textures/${baseName}`;
 		const done = () => this.requestRender(true);
+		const ext = (slot) => formats[slot] || 'png';
 
 		const maps = {};
 
-		maps.map = loader.load(`${path}_ALBEDO.png`, done);
+		maps.map = loader.load(`${path}_ALBEDO.${ext('ALBEDO')}`, done);
 		maps.map.colorSpace = THREE.SRGBColorSpace;
 		maps.map.wrapS = THREE.RepeatWrapping;
 		maps.map.wrapT = THREE.RepeatWrapping;
 
 		if (normal) {
-			maps.normalMap = loader.load(`${path}_NORMAL.png`, done);
+			maps.normalMap = loader.load(`${path}_NORMAL.${ext('NORMAL')}`, done);
 			maps.normalMap.wrapS = THREE.RepeatWrapping;
 			maps.normalMap.wrapT = THREE.RepeatWrapping;
 		}
 
 		if (smooth) {
-			maps.roughnessMap = loader.load(`${path}_SMOOTH.png`, done);
+			maps.roughnessMap = loader.load(`${path}_SMOOTH.${ext('SMOOTH')}`, done);
 			maps.roughnessMap.wrapS = THREE.RepeatWrapping;
 			maps.roughnessMap.wrapT = THREE.RepeatWrapping;
 		}
 
 		if (metal) {
-			maps.metalnessMap = loader.load(`${path}_METAL.png`, done);
+			maps.metalnessMap = loader.load(`${path}_METAL.${ext('METAL')}`, done);
 			maps.metalnessMap.wrapS = THREE.RepeatWrapping;
 			maps.metalnessMap.wrapT = THREE.RepeatWrapping;
 		}
@@ -871,6 +873,13 @@ export class ThreeManager {
 		};
 		data.rect = rect;
 
+		// elements inside a position:fixed container (e.g. ContentFrame's main_frame_ref) are
+		// screen-anchored: remember their viewport position so every frame can move them
+		// along with the view (see _syncFixedElements)
+		data.fixed = this._isFixed(el);
+		if (data.fixed)
+			data.viewportRect = { left: a.left, top: a.top };
+
 		// hidden / collapsed elements get no geometry
 		data.group.visible = rect.width > 0 && rect.height > 0;
 
@@ -885,6 +894,67 @@ export class ThreeManager {
 		empties.tr.position.set(halfW, halfH, 0);
 		empties.bl.position.set(-halfW, -halfH, 0);
 		empties.br.position.set(halfW, -halfH, 0);
+	}
+
+
+	/**
+	 * True if the element (or an ancestor) is position: fixed.
+	 *
+	 * @param {HTMLElement} el - element
+	 * @returns {boolean}
+	 */
+	_isFixed(el) {
+
+		for (let n = el; n && n !== document.body; n = n.parentElement) {
+			if (getComputedStyle(n).position === 'fixed')
+				return true;
+		}
+		return false;
+	}
+
+
+	/**
+	 * Moves screen-anchored (position: fixed) elements' groups to where they currently are
+	 * on the page. Their viewport position only changes on reflow, so this is just
+	 * "viewport position + current scroll" - no DOM reads.
+	 */
+	_syncFixedElements() {
+
+		const sx = window.scrollX;
+		const sy = window.scrollY;
+
+		this.registeredElements.forEach((data) => {
+
+			if (!data.fixed || !data.rect || !data.viewportRect)
+				return;
+
+			data.rect.left = data.viewportRect.left + sx;
+			data.rect.top = data.viewportRect.top + sy;
+
+			data.group.position.x = data.rect.left + data.rect.width / 2;
+			data.group.position.y = -(data.rect.top + data.rect.height / 2);
+		});
+	}
+
+
+	/**
+	 * The current visible area in world coordinates (handy for themes that keep
+	 * animated things near the viewer).
+	 *
+	 * @returns {{minX:number, maxX:number, minY:number, maxY:number}}
+	 */
+	getViewWorldRect() {
+
+		const v = this._getView();
+		const left = window.visualViewport ? window.visualViewport.pageLeft : window.scrollX;
+		const width = window.visualViewport ? window.visualViewport.width : window.innerWidth;
+
+		return {
+			minX: left,
+			maxX: left + width,
+			minY: -(v.top + v.height),
+			maxY: -v.top,
+		};
 	}
 
 
@@ -1525,12 +1595,12 @@ export class ThreeManager {
 		// theme light rig: themes that implement prepareRegion tell us if shadows are stale
 		let shadowsStale = true;
 		const theme = this.currentTheme;
-		if (theme) {
-			if (typeof theme.prepareRegion === 'function')
-				shadowsStale = theme.prepareRegion(this, region) !== false;
-			if (typeof theme.prepareView === 'function')
-				theme.prepareView(this, view);
-		}
+		if (theme && typeof theme.prepareRegion === 'function')
+			shadowsStale = theme.prepareRegion(this, region) !== false;
+
+		// set before prepareView, so a theme pre-pass (e.g. Koi water) also gets fresh shadows
+		this.renderer.shadowMap.needsUpdate = shadowsStale || this._forceShadow;
+		this._forceShadow = false;
 
 		// per-element view hooks (CoverBG keeps the paper locked to the page)
 		this.registeredElements.forEach((data) => {
@@ -1543,8 +1613,10 @@ export class ThreeManager {
 			}
 		});
 
-		this.renderer.shadowMap.needsUpdate = shadowsStale || this._forceShadow;
-		this._forceShadow = false;
+		// theme view hook last: it may render pre-passes with the final scene state
+		if (theme && typeof theme.prepareView === 'function')
+			theme.prepareView(this, view);
+
 		this.renderer.render(this.scene, this.camera);
 	}
 
@@ -1764,8 +1836,12 @@ export class ThreeManager {
 
 		this._watchdog(now, dy);
 
-		// animated themes / element ticks
-		const active = this.frameMode === 'active';
+		// screen-anchored elements follow the view
+		this._syncFixedElements();
+
+		// animated themes only animate in parallax mode: flat mode is for slower devices,
+		// so there the page is a still frame and nothing renders while idle or scrolling
+		const active = this.frameMode === 'active' && this.opts.parallax;
 		if (this.currentTheme && typeof this.currentTheme.onTick === 'function' && active)
 			this.currentTheme.onTick(this, now);
 		if (active)

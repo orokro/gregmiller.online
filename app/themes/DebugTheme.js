@@ -103,7 +103,7 @@ export class DebugTheme {
 	buildThemeLighting(manager) {
 
 		// 1. Load HDR Environment (High exposure for brightness)
-		manager.setEnvironmentTexture('/env/brown_photostudio_02_2k.hdr', 1.0);
+		manager.setEnvironmentTexture('/env/brown_photostudio_02_1k.hdr', 1.0);
 
 	}
 
