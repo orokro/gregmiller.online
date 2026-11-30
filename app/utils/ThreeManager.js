@@ -1432,6 +1432,7 @@ export class ThreeManager {
 		this.tiles.forEach((t) => { t.fresh = false; });
 
 		if (everything) {
+			this._needsCompile = true;
 			this.underlayDirty = true;
 			if (this.currentTheme && typeof this.currentTheme.invalidateShadows === 'function')
 				this.currentTheme.invalidateShadows(this);
@@ -1838,6 +1839,41 @@ export class ThreeManager {
 
 		// screen-anchored elements follow the view
 		this._syncFixedElements();
+
+		// New materials (assets just arrived, theme switch) would compile their shaders
+		// synchronously inside the next render, which is slow the first time on a device
+		// (Windows/ANGLE especially; afterwards the browser's shader cache makes it fast).
+		// Compile them in the background instead and hold the last frame until they're ready.
+		if (this._compiling)
+			return;
+		if (this._needsCompile && this._asyncCompile === undefined)
+			this._asyncCompile = typeof this.renderer.compileAsync === 'function'
+				&& this.renderer.extensions.has('KHR_parallel_shader_compile');
+		if (this._needsCompile && this._asyncCompile) {
+			this._needsCompile = false;
+			this._compiling = true;
+
+			// the canvas, plus any offscreen targets the theme renders the scene into (those
+			// need their own shader variants: linear output, no tone mapping)
+			const jobs = [this.renderer.compileAsync(this.scene, this.camera)];
+			const extra = (this.currentTheme && typeof this.currentTheme.getPrewarmTargets === 'function')
+				? (this.currentTheme.getPrewarmTargets(this) || [])
+				: [];
+			const prevTarget = this.renderer.getRenderTarget();
+			for (const target of extra) {
+				this.renderer.setRenderTarget(target);
+				jobs.push(this.renderer.compileAsync(this.scene, this.camera));
+			}
+			this.renderer.setRenderTarget(prevTarget);
+
+			Promise.all(jobs)
+				.catch(() => {})
+				.finally(() => {
+					this._compiling = false;
+					this.kick();
+				});
+			return;
+		}
 
 		// animated themes only animate in parallax mode: flat mode is for slower devices,
 		// so there the page is a still frame and nothing renders while idle or scrolling

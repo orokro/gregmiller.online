@@ -116,6 +116,8 @@ export class KoiPondTheme {
 				foamColor: { value: new THREE.Color(0xEFEFEF) },
 				waterColor: { value: new THREE.Color(0x88AAAA) },
 				blendDepth: { value: 30.0 },
+				rimUV: { value: new THREE.Vector2(0.002, 0.002) },	// wet-rim radius in screen UV (set per render)
+				rimStrength: { value: 0.85 },
 				tDepth: { value: null },
 				tDiffuse: { value: null },
 				cameraNear: { value: 0.1 },
@@ -564,6 +566,49 @@ export class KoiPondTheme {
 
 
 	/**
+	 * Creates / resizes the pre-pass target to match the canvas. Full resolution with MSAA
+	 * on desktop - the foam edge and refraction trace object silhouettes, so anything less
+	 * shows up as jagged rings around the lily pads and rocks. Mobile (halfResRefraction)
+	 * gets 0.75x without MSAA; the high-DPI screen hides most of the stair-stepping.
+	 *
+	 * @param {ThreeManager} manager - ThreeManager instance
+	 * @returns {THREE.WebGLRenderTarget}
+	 */
+	_ensureSceneTarget(manager) {
+
+		const size = manager.renderer.getSize(new THREE.Vector2());
+		const lite = !!manager.opts.halfResRefraction;
+		const scale = lite ? 0.75 : 1.0;
+		const w = Math.max(1, Math.floor(size.x * scale));
+		const h = Math.max(1, Math.floor(size.y * scale));
+
+		if (!this.sceneTarget) {
+			this.sceneTarget = new THREE.WebGLRenderTarget(w, h, {
+				format: THREE.RGBAFormat,
+				samples: lite ? 0 : 4,
+			});
+			this.sceneTarget.depthTexture = new THREE.DepthTexture(w, h);
+		} else if (this.sceneTarget.width !== w || this.sceneTarget.height !== h) {
+			this.sceneTarget.setSize(w, h);
+		}
+
+		return this.sceneTarget;
+	}
+
+
+	/**
+	 * Offscreen targets the manager should pre-compile shaders for (see ThreeManager._frame),
+	 * so the first water pre-pass doesn't stall on shader compiles.
+	 *
+	 * @param {ThreeManager} manager - ThreeManager instance
+	 * @returns {THREE.WebGLRenderTarget[]}
+	 */
+	getPrewarmTargets(manager) {
+		return this.waterPlane ? [this._ensureSceneTarget(manager)] : [];
+	}
+
+
+	/**
 	 * Right before every render (strip, tile, or underlay): render the scene without the
 	 * water into one target - its color feeds the fake refraction and its depth the foam.
 	 * Uses the manager's camera, already aimed at this region, so the water lines up with
@@ -578,19 +623,7 @@ export class KoiPondTheme {
 			return;
 
 		const renderer = manager.renderer;
-		const size = renderer.getSize(new THREE.Vector2());
-
-		// half resolution is plenty for a wobbly refraction + foam edge
-		const scale = manager.opts.halfResRefraction ? 0.5 : 0.75;
-		const w = Math.max(1, Math.floor(size.x * scale));
-		const h = Math.max(1, Math.floor(size.y * scale));
-
-		if (!this.sceneTarget) {
-			this.sceneTarget = new THREE.WebGLRenderTarget(w, h, { format: THREE.RGBAFormat });
-			this.sceneTarget.depthTexture = new THREE.DepthTexture(w, h);
-		} else if (this.sceneTarget.width !== w || this.sceneTarget.height !== h) {
-			this.sceneTarget.setSize(w, h);
-		}
+		this._ensureSceneTarget(manager);
 
 		// render the scene without the water
 		const wasVisible = this.waterPlane.visible;
@@ -606,6 +639,11 @@ export class KoiPondTheme {
 		const u = this.waterMaterial.uniforms;
 		u.tDepth.value = this.sceneTarget.depthTexture;
 		u.tDiffuse.value = this.sceneTarget.texture;
+
+		// wet rim ~3.5 CSS px wide, whatever resolution this render is at (strip, tile, underlay)
+		const region = view && view.region;
+		if (region && region.w > 0 && region.h > 0)
+			u.rimUV.value.set(3.5 / region.w, 3.5 / region.h);
 		u.cameraNear.value = manager.camera.near;
 		u.cameraFar.value = manager.camera.far;
 		u.isOrtho.value = manager.camera.isOrthographicCamera ? 1.0 : 0.0;
@@ -646,6 +684,8 @@ const fragmentShader = `
 	uniform vec3 foamColor;
 	uniform vec3 waterColor;
 	uniform float blendDepth;
+	uniform vec2 rimUV;
+	uniform float rimStrength;
 	uniform sampler2D tDepth;
 	uniform sampler2D tDiffuse;
 	uniform float cameraNear;
@@ -740,21 +780,54 @@ const fragmentShader = `
 								// Distort screen UV for fake refraction
 		vec2 distortedUV = screenUV + normal.xy * (distortIntensity / 1000.0);
 
+		float fragmentViewZ = vViewPosition.z;
+
 		// Sample depth and color with distortion
 		float depthZ = texture2D(tDepth, distortedUV).x;
-		vec3 sceneColor = texture2D(tDiffuse, distortedUV).rgb;
-
 		float sceneViewZ = isOrtho > 0.5
 			? orthographicDepthToViewZ(depthZ, cameraNear, cameraFar)
 			: perspectiveDepthToViewZ(depthZ, cameraNear, cameraFar);
-		float fragmentViewZ = vViewPosition.z;
 
-		// Difference in depth
+		// Difference in depth (> 0: the scene is below the water surface)
 		float depthDiff = fragmentViewZ - sceneViewZ;
 
-		// Foam factor
-		float foam = 1.0 - clamp(depthDiff / blendDepth, 0.0, 1.0);
+		// Next to an object above the water (lily pad, rock top) the distorted sample can land
+		// on the object itself: the refraction would pick up its colour and the foam would go
+		// solid white, which shows up as a jagged dark/white ring. Use the straight sample there.
+		vec2 sampleUV = distortedUV;
+		if (depthDiff < 0.0) {
+			sampleUV = screenUV;
+			depthZ = texture2D(tDepth, sampleUV).x;
+			sceneViewZ = isOrtho > 0.5
+				? orthographicDepthToViewZ(depthZ, cameraNear, cameraFar)
+				: perspectiveDepthToViewZ(depthZ, cameraNear, cameraFar);
+			depthDiff = fragmentViewZ - sceneViewZ;
+		}
+		vec3 sceneColor = texture2D(tDiffuse, sampleUV).rgb;
+
+		// Foam where things meet the water from below; nothing where the sample is still
+		// something in front of the water (a silhouette edge, not an intersection)
+		float foam = depthDiff < 0.0 ? 0.0 : 1.0 - clamp(depthDiff / blendDepth, 0.0, 1.0);
 		foam = smoothstep(0.0, 1.0, foam);
+
+		// Wet rim around anything sitting above the water (lily pads, rocks): the share of a
+		// small ring of samples that land on such an object. Coverage changes smoothly with
+		// distance to the edge, so the rim is soft instead of a 1px stair-step, and centring
+		// it on the distorted UV makes it lap with the waves.
+		float rim = 0.0;
+		for (int i = 0; i < 8; i++) {
+			float a = float(i) * 0.7853982;
+			vec2 tapUV = distortedUV + vec2(cos(a), sin(a)) * rimUV;
+			float tapZ = texture2D(tDepth, tapUV).x;
+			float tapViewZ = isOrtho > 0.5
+				? orthographicDepthToViewZ(tapZ, cameraNear, cameraFar)
+				: perspectiveDepthToViewZ(tapZ, cameraNear, cameraFar);
+			rim += step(fragmentViewZ, tapViewZ) * 0.125;	// tap is in front of the water
+		}
+		// uneven and drifting, so it laps at the edges instead of drawing an outline
+		float lap = 0.5 + 0.5 * sin(dot(wavePos, vec2(0.045, 0.031)) + time * 0.0012 + w * 4.0);
+		lap = mix(0.25, 1.0, lap);
+		foam = max(foam, smoothstep(0.0, 0.45, rim) * rimStrength * lap);
 
 		// Lighting
 		vec3 viewDir = normalize(-vViewPosition.xyz);

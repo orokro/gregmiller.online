@@ -146,9 +146,10 @@ export class LilyGroup extends THREE.Object3D {
 	 * @param {Boolean} fillGaps - whether to fill gaps between lilies
 	 * @param {Number} gapThreshold - threshold for gap filling
 	 * @param {String} seed - random seed for generation
+	 * @param {Number} density - fraction of the generated lilies to keep (0-1)
 	 * @returns {Array<Object>} - array of lily definitions
 	 */
-	generateLilies(x1, y1, x2, y2, minRad, maxRad, normalizedRadiusInPixels, jitterStrength, maxPlanes, margin, fillGaps, gapThreshold, seed) {
+	generateLilies(x1, y1, x2, y2, minRad, maxRad, normalizedRadiusInPixels, jitterStrength, maxPlanes, margin, fillGaps, gapThreshold, seed, density = 1) {
 
 		const rng = new Random(seed);
 		let lilies = [];
@@ -293,6 +294,11 @@ export class LilyGroup extends THREE.Object3D {
 		}
 
 		lilies = lilies.filter(l => !l.markForDelete);
+
+		// 5. Thin out (seeded, so the layout stays stable between visits)
+		if (density < 1)
+			lilies = lilies.filter(() => rng.next() < density);
+
 		lilies.sort((a, b) => a.depth - b.depth);
 
 		return lilies;
@@ -338,6 +344,7 @@ export class LilyGroup extends THREE.Object3D {
 		const fillGaps = true;
 		const gapThreshold = 0.2;
 		const seed = "lilygroup_" + data.id;
+		const density = 0.5;		// keep about half of the packed layout
 
 		// generate lily definitions
 		const lilyDefs = this.generateLilies(
@@ -349,7 +356,8 @@ export class LilyGroup extends THREE.Object3D {
 			margin,
 			fillGaps,
 			gapThreshold,
-			seed
+			seed,
+			density
 		);
 
 		// console.log(lilyDefs);
