@@ -9,7 +9,8 @@
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
     "poc": "node poc/server.mjs",
-    "poc:snapshot": "node poc/snapshot.mjs"
+    "poc:snapshot": "node poc/snapshot.mjs",
+    "city": "vite city --config city/vite.config.js"
   },
   "dependencies": {
     "@tiptap/core": "^3.17.1",

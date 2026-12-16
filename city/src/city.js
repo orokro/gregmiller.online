@@ -1,0 +1,487 @@
+/*
+	city.js
+	-------
+
+	Builds everything static: ground, lane markings, buildings, street lamps, signal positions.
+
+	Buildings come from the kit (kit.glb): one modular building, 2 units wide, 3.27 deep
+	(including its sidewalk), 4.63 tall, facing +Z, with swappable parts (4 facades, 3 window
+	sets, 5 shop fronts, 3 cornices, 4 awnings, fire escapes, window AC units, roof clutter).
+	Each building is a seeded mix of those parts, laid along every block side that faces a
+	street. Every (part, material) pair is ONE InstancedMesh, so the whole city is a few dozen
+	draw calls regardless of size.
+*/
+
+import * as THREE from 'three';
+import { toFloatGeometry } from './geom.js';
+import { rng } from './traffic.js';
+
+const KIT_W = 2.0, KIT_D = 3.27, KIT_H = 4.63;
+
+const ROOF_ITEMS = ['Big_Vent', 'Chimney', 'Duct', 'Roof_AC', 'RoofExit', 'Skylight', 'Vent_01', 'Vent_02', 'Vent_03', 'WaterTank'];
+const CORNICES = ['Cornice_01', 'Cornice_02', 'Cornice_03'];
+const AWNINGS = ['Box_Awning_01', 'Box_Awning_02', 'Box_Awning_03', 'Box_Awning_04'];
+const FIRE = ['FE_A', 'FE_B'];
+
+// warm, slightly faded tints for facades and cornices
+const TINTS = [0xffffff, 0xf2e6d8, 0xe8d5c0, 0xd9c7b8, 0xf5efe6, 0xcfc2b5, 0xe6d0c8, 0xd6d0c4].map(c => new THREE.Color(c));
+
+
+/**
+ * Pulls the kit apart into reusable pieces (geometry baked into kit space + material).
+ */
+export class Kit {
+
+	constructor(gltfScene) {
+
+		const root = gltfScene.getObjectByName('Building_Base') || gltfScene;
+		gltfScene.updateMatrixWorld(true);
+		this.inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+		this.root = root;
+
+		// every material in the kit, by name (incl. the MTL_Refs swatches)
+		this.materials = {};
+		root.traverse(o => {
+			if (!o.isMesh) return;
+			const mats = Array.isArray(o.material) ? o.material : [o.material];
+			for (const m of mats) this.materials[m.name] = m;
+		});
+
+		this._pieces = {};
+
+		// roof area from the A..D corner markers (kit space)
+		const pts = ['A', 'B', 'C', 'D']
+			.map(n => root.getObjectByName(n))
+			.filter(Boolean)
+			.map(o => o.getWorldPosition(new THREE.Vector3()).applyMatrix4(this.inv));
+		if (pts.length === 4) {
+			this.roof = {
+				x0: Math.min(...pts.map(p => p.x)), x1: Math.max(...pts.map(p => p.x)),
+				z0: Math.min(...pts.map(p => p.z)), z1: Math.max(...pts.map(p => p.z)),
+				y: Math.max(...pts.map(p => p.y)),
+			};
+		} else {
+			this.roof = { x0: -0.85, x1: 0.85, z0: 0.15, z1: 2.4, y: 4.63 };
+		}
+	}
+
+
+	/**
+	 * Pieces of a named part: [{geom, mat}] in kit space.
+	 */
+	pieces(name) {
+		if (this._pieces[name]) return this._pieces[name];
+		const node = this.root.getObjectByName(name);
+		const out = [];
+		if (node) {
+			node.traverse(o => {
+				if (!o.isMesh) return;
+				const g = toFloatGeometry(o.geometry);
+				g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(this.inv, o.matrixWorld));
+				g.computeBoundingBox();
+				out.push({ geom: g, mat: o.material });
+			});
+		}
+		this._pieces[name] = out;
+		return out;
+	}
+
+
+	/**
+	 * Kit-space bounding box of a part.
+	 */
+	bounds(name) {
+		const box = new THREE.Box3();
+		for (const p of this.pieces(name)) box.union(p.geom.boundingBox);
+		return box;
+	}
+}
+
+
+/**
+ * Collects instances per (piece, material) and turns them into InstancedMeshes.
+ */
+class Batcher {
+
+	constructor() {
+		this.batches = new Map();
+	}
+
+	add(geom, mat, matrix, color = null) {
+		const key = geom.uuid + '|' + mat.uuid;
+		let b = this.batches.get(key);
+		if (!b) {
+			b = { geom, mat, matrices: [], colors: [], tinted: false };
+			this.batches.set(key, b);
+		}
+		b.matrices.push(matrix);
+		b.colors.push(color);
+		if (color) b.tinted = true;
+	}
+
+	addPieces(pieces, matrix, color = null, matOverride = null) {
+		for (const p of pieces) this.add(p.geom, matOverride || p.mat, matrix, color);
+	}
+
+	build(group, { cast = true, receive = true } = {}) {
+		const white = new THREE.Color(1, 1, 1);
+		for (const b of this.batches.values()) {
+			const im = new THREE.InstancedMesh(b.geom, b.mat, b.matrices.length);
+			b.matrices.forEach((m, i) => im.setMatrixAt(i, m));
+			if (b.tinted) b.colors.forEach((c, i) => im.setColorAt(i, c || white));
+			im.castShadow = cast;
+			im.receiveShadow = receive;
+			im.computeBoundingSphere();
+			group.add(im);
+		}
+		return this.batches.size;
+	}
+}
+
+
+/**
+ * Procedural asphalt (no download).
+ */
+function asphaltTexture() {
+	const c = document.createElement('canvas');
+	c.width = c.height = 256;
+	const g = c.getContext('2d');
+	g.fillStyle = '#3b3d40';
+	g.fillRect(0, 0, 256, 256);
+	const img = g.getImageData(0, 0, 256, 256);
+	const r = rng(7);
+	for (let i = 0; i < img.data.length; i += 4) {
+		const n = (r() - 0.5) * 26 + (r() < 0.02 ? 18 : 0);
+		img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n;
+	}
+	g.putImageData(img, 0, 0);
+	const t = new THREE.CanvasTexture(c);
+	t.wrapS = t.wrapT = THREE.RepeatWrapping;
+	t.colorSpace = THREE.SRGBColorSpace;
+	t.anisotropy = 4;
+	return t;
+}
+
+
+/**
+ * Builds the static city.
+ *
+ * @param {ReturnType<import('./layout.js').computeLayout>} layout
+ * @param {ReturnType<import('./roads.js').buildNetwork>} net
+ * @param {Kit} kit
+ * @param {THREE.Object3D|null} lampScene - street_light.glb scene
+ * @param {Object} cfg
+ * @param {number} seed
+ */
+export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
+
+	const group = new THREE.Group();
+	const S = cfg.kitScale;
+	const DFULL = KIT_D * S;
+	const { bounds } = layout;
+	const L = cfg.lane;
+
+	// ---------------------------------------------------------------- materials
+
+	const winLit = [], winDark = [], storeLit = [];
+	for (let i = 1; i <= 3; i++) {
+		const base = kit.materials[`Windows_0${i}`];
+		if (!base) continue;
+		const lit = base.clone();
+		lit.emissive = new THREE.Color(1.0, 0.78, 0.5);
+		lit.emissiveMap = base.map;
+		lit.emissiveIntensity = 1.0;
+		winLit.push(lit);
+		const dark = base.clone();
+		dark.color = new THREE.Color(0.55, 0.6, 0.7);
+		winDark.push(dark);
+	}
+	for (let i = 1; i <= 5; i++) {
+		const base = kit.materials[`Store_Windows_0${i}`];
+		if (!base) continue;
+		const lit = base.clone();
+		lit.emissive = new THREE.Color(1.0, 0.85, 0.65);
+		lit.emissiveMap = base.map;
+		lit.emissiveIntensity = 1.0;
+		storeLit.push(lit);
+	}
+	const facades = [1, 2, 3, 4].map(i => kit.materials[`Facade_0${i}`]).filter(Boolean);
+	const emissiveMats = [...winLit.map(m => ({ m, k: 2.2 })), ...storeLit.map(m => ({ m, k: 1.6 }))];
+
+	// ---------------------------------------------------------------- ground
+
+	const tex = asphaltTexture();
+	const gw = bounds.x1 - bounds.x0, gh = bounds.y1 - bounds.y0;
+	tex.repeat.set(gw / 256, gh / 256);
+	const ground = new THREE.Mesh(
+		new THREE.PlaneGeometry(gw, gh),
+		new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92, metalness: 0 }),
+	);
+	ground.position.set(bounds.x0 + gw / 2, -(bounds.y0 + gh / 2), 0);
+	ground.receiveShadow = true;
+	group.add(ground);
+
+	// ---------------------------------------------------------------- lane markings
+
+	const marks = [];			// {x, y, w, h, color} page coords, axis-aligned
+	const yellow = new THREE.Color(1.0, 0.78, 0.2), white = new THREE.Color(0.9, 0.9, 0.88);
+	const edge = L + cfg.setback;
+	const hSpans = [];
+	const vx = layout.vStreets;
+	layout.hStreets.forEach(hy => {
+		const xs = [bounds.x0];
+		vx.forEach(x => xs.push(x - edge, x + edge));
+		xs.push(bounds.x1);
+		for (let i = 0; i < xs.length; i += 2) hSpans.push({ y: hy, x0: xs[i], x1: xs[i + 1] });
+	});
+	for (const s of hSpans) {
+		marks.push({ x: (s.x0 + s.x1) / 2, y: s.y - 2.2, w: s.x1 - s.x0, h: 1.6, c: yellow });
+		marks.push({ x: (s.x0 + s.x1) / 2, y: s.y + 2.2, w: s.x1 - s.x0, h: 1.6, c: yellow });
+	}
+	vx.forEach(x => {
+		for (let k = 0; k < layout.hStreets.length - 1; k++) {
+			const y0 = layout.hStreets[k] + edge, y1 = layout.hStreets[k + 1] - edge;
+			if (y1 <= y0) continue;
+			marks.push({ x: x - 2.2, y: (y0 + y1) / 2, w: 1.6, h: y1 - y0, c: yellow });
+			marks.push({ x: x + 2.2, y: (y0 + y1) / 2, w: 1.6, h: y1 - y0, c: yellow });
+		}
+	});
+	// stop lines + crosswalk stripes on every approach
+	for (const lane of net.lanes) {
+		if (!lane.to) continue;
+		const horiz = lane.dy === 0;
+		if (horiz) marks.push({ x: lane.bx - lane.dx * 1.5, y: lane.by, w: 2.5, h: L - 4, c: white });
+		else marks.push({ x: lane.bx, y: lane.by - lane.dy * 1.5, w: L - 4, h: 2.5, c: white });
+	}
+	if (marks.length) {
+		const im = new THREE.InstancedMesh(
+			new THREE.PlaneGeometry(1, 1),
+			new THREE.MeshStandardMaterial({ roughness: 0.7, emissive: 0xffffff, emissiveIntensity: 0.02 }),
+			marks.length,
+		);
+		const m = new THREE.Matrix4();
+		marks.forEach((mk, i) => {
+			m.makeScale(mk.w, mk.h, 1).setPosition(mk.x, -mk.y, 0.4);
+			im.setMatrixAt(i, m);
+			im.setColorAt(i, mk.c);
+		});
+		im.receiveShadow = true;
+		group.add(im);
+	}
+
+	// ---------------------------------------------------------------- buildings
+
+	const bat = new Batcher();
+	const rand = rng(seed * 9973 + 17);
+	const pick = arr => arr[Math.floor(rand() * arr.length)];
+
+	const roofBounds = Object.fromEntries(ROOF_ITEMS.map(n => [n, kit.bounds(n)]));
+	const roofItemY = {};
+	ROOF_ITEMS.forEach(n => { roofItemY[n] = roofBounds[n].min.y; });
+	const acSlots = [1, 2, 3, 4, 5, 6].map(i => ({
+		a: kit.pieces(`AC_A_0${i}`), b: kit.pieces(`AC_B_0${i}`),
+	}));
+	const base = kit.pieces('Building');
+	const facade = kit.pieces('Facade');
+	const windows = kit.pieces('Windows');
+	const decor = kit.pieces('Window_Decor');
+	const store = kit.pieces('Store_Windows');
+
+	const units = [];			// for lamps
+	const fills = [];
+
+	/**
+	 * Places one building. (px, py) = page point at the back-centre of its footprint;
+	 * (fx, fy) = page direction it faces; w = width along the street; d = depth.
+	 */
+	const placeUnit = (px, py, fx, fy, w, d) => {
+
+		const h = cfg.heightJitter[0] + rand() * (cfg.heightJitter[1] - cfg.heightJitter[0]);
+
+		// world axes: front F = (fx, -fy), along A = Z x F, up = Z
+		const Fx = fx, Fy = -fy;
+		const Ax = -Fy, Ay = Fx;
+		const sx = w / KIT_W, sy = S * h, sz = d / KIT_D;
+		const M = new THREE.Matrix4().set(
+			Ax * sx, 0, Fx * sz, px,
+			Ay * sx, 0, Fy * sz, -py,
+			0, sy, 0, 0,
+			0, 0, 0, 1,
+		);
+
+		const tint = pick(TINTS);
+		bat.addPieces(base, M);
+		bat.addPieces(facade, M, tint, pick(facades));
+		const lit = rand() < 0.55;
+		const wi = Math.floor(rand() * winLit.length);
+		bat.addPieces(windows, M, null, lit ? winLit[wi] : winDark[wi]);
+		bat.addPieces(decor, M);
+		bat.addPieces(store, M, null, pick(storeLit));
+		bat.addPieces(kit.pieces(pick(CORNICES)), M, pick(TINTS));
+		if (rand() < 0.6) bat.addPieces(kit.pieces(pick(AWNINGS)), M);
+		if (rand() < 0.3) bat.addPieces(kit.pieces(pick(FIRE)), M);
+		for (const slot of acSlots)
+			if (rand() < 0.22) bat.addPieces(rand() < 0.5 ? slot.a : slot.b, M);
+
+		// roof clutter: a few items, no overlaps, inside the roof corners
+		const roof = kit.roof;
+		const placed = [];
+		const nItems = 1 + Math.floor(rand() * 3);
+		for (let k = 0, tries = 0; k < nItems && tries < 12; tries++) {
+			const name = pick(ROOF_ITEMS);
+			const bb = roofBounds[name];
+			const rot = Math.floor(rand() * 4) * Math.PI / 2;
+			const swap = Math.abs(Math.sin(rot)) > 0.5;
+			const hx = (swap ? bb.max.z - bb.min.z : bb.max.x - bb.min.x) / 2;
+			const hz = (swap ? bb.max.x - bb.min.x : bb.max.z - bb.min.z) / 2;
+			if (roof.x1 - roof.x0 < hx * 2 || roof.z1 - roof.z0 < hz * 2) continue;
+			const cx = roof.x0 + hx + rand() * (roof.x1 - roof.x0 - hx * 2);
+			const cz = roof.z0 + hz + rand() * (roof.z1 - roof.z0 - hz * 2);
+			if (placed.some(p => Math.abs(p.cx - cx) < p.hx + hx + 0.05 && Math.abs(p.cz - cz) < p.hz + hz + 0.05))
+				continue;
+			placed.push({ cx, cz, hx, hz });
+			// move the item from where it was modelled to (cx, cz), rotated about its centre
+			const bcx = (bb.min.x + bb.max.x) / 2, bcz = (bb.min.z + bb.max.z) / 2;
+			const local = new THREE.Matrix4()
+				.makeTranslation(cx, 0, cz)
+				.multiply(new THREE.Matrix4().makeRotationY(rot))
+				.multiply(new THREE.Matrix4().makeTranslation(-bcx, 0, -bcz));
+			bat.addPieces(kit.pieces(name), M.clone().multiply(local));
+			k++;
+		}
+
+		units.push({ px, py, fx, fy, w, d });
+	};
+
+	/**
+	 * Lays a row of buildings along one side of a block.
+	 * The row runs from (ax, ay) to (bx, by) along the street edge, facing (fx, fy).
+	 */
+	const row = (ax, ay, bx, by, fx, fy, d) => {
+		const len = Math.hypot(bx - ax, by - ay);
+		const target = KIT_W * S * cfg.widthTarget;
+		if (len < target * 0.5 || d < S) return;
+		const n = Math.max(1, Math.round(len / target));
+		const w = len / n;
+		const ux = (bx - ax) / len, uy = (by - ay) / len;
+		for (let i = 0; i < n; i++) {
+			const t = (i + 0.5) * w;
+			const ex = ax + ux * t, ey = ay + uy * t;		// point on the street edge
+			placeUnit(ex - fx * d, ey - fy * d, fx, fy, w, d);
+		}
+	};
+
+	for (const b of layout.blocks) {
+		const { x0, y0, x1, y1 } = b.rect;
+		const f = b.faces;
+		const dv = Math.min(DFULL, (y1 - y0) / (f.up && f.down ? 2 : 1));
+		const dh = Math.min(DFULL, (x1 - x0) / (f.left && f.right ? 2 : 1));
+
+		if (f.up) row(x0, y0, x1, y0, 0, -1, dv);
+		if (f.down) row(x0, y1, x1, y1, 0, 1, dv);
+		const ry0 = y0 + (f.up ? dv : 0), ry1 = y1 - (f.down ? dv : 0);
+		if (f.left) row(x0, ry0, x0, ry1, -1, 0, dh);
+		if (f.right) row(x1, ry0, x1, ry1, 1, 0, dh);
+
+		// whatever is left inside the block: flat roofs
+		const ix0 = x0 + (f.left ? dh : 0), ix1 = x1 - (f.right ? dh : 0);
+		const iy0 = y0 + (f.up ? dv : 0), iy1 = y1 - (f.down ? dv : 0);
+		if (ix1 - ix0 > 2 && iy1 - iy0 > 2)
+			fills.push({ x0: ix0, y0: iy0, x1: ix1, y1: iy1 });
+	}
+
+	const drawCalls = bat.build(group);
+
+	if (fills.length) {
+		const roofMat = new THREE.MeshStandardMaterial({ color: 0x55504a, roughness: 0.95 });
+		const g = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5);
+		const im = new THREE.InstancedMesh(g, roofMat, fills.length);
+		const m = new THREE.Matrix4();
+		const fh = KIT_H * S * 0.92;
+		fills.forEach((r, i) => {
+			m.makeScale(r.x1 - r.x0, r.y1 - r.y0, fh).setPosition((r.x0 + r.x1) / 2, -(r.y0 + r.y1) / 2, 0);
+			im.setMatrixAt(i, m);
+		});
+		im.castShadow = im.receiveShadow = true;
+		group.add(im);
+	}
+
+	// ---------------------------------------------------------------- street lamps
+
+	const lamps = [];
+	const spacing = 190;
+	for (const b of layout.blocks) {
+		const { x0, y0, x1, y1 } = b.rect;
+		const sides = [];
+		if (b.faces.up) sides.push({ ax: x0, ay: y0, bx: x1, by: y0, fx: 0, fy: -1 });
+		if (b.faces.down) sides.push({ ax: x0, ay: y1, bx: x1, by: y1, fx: 0, fy: 1 });
+		if (b.faces.left) sides.push({ ax: x0, ay: y0, bx: x0, by: y1, fx: -1, fy: 0 });
+		if (b.faces.right) sides.push({ ax: x1, ay: y0, bx: x1, by: y1, fx: 1, fy: 0 });
+		for (const s of sides) {
+			const len = Math.hypot(s.bx - s.ax, s.by - s.ay);
+			const n = Math.floor((len - 60) / spacing);
+			for (let i = 0; i < n; i++) {
+				const t = 30 + (i + 0.5) * ((len - 60) / n);
+				const ux = (s.bx - s.ax) / len, uy = (s.by - s.ay) / len;
+				// stand on the sidewalk, a little in from the curb
+				lamps.push({
+					x: s.ax + ux * t - s.fx * 5,
+					y: s.ay + uy * t - s.fy * 5,
+					fx: s.fx, fy: s.fy,
+				});
+			}
+		}
+	}
+
+	if (lampScene && lamps.length) {
+		let mesh = null;
+		lampScene.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
+		if (mesh) {
+			lampScene.updateMatrixWorld(true);
+			const g = toFloatGeometry(mesh.geometry).applyMatrix4(mesh.matrixWorld);
+			const ls = 15;		// px per lamp-model unit (~56px tall)
+			// model: Y up, arm along +X  ->  world: Z up, arm along the facing direction
+			const im = new THREE.InstancedMesh(g, mesh.material, lamps.length);
+			lamps.forEach((l, i) => {
+				const Fx = l.fx, Fy = -l.fy;
+				const m = new THREE.Matrix4().set(
+					Fx * ls, 0, Fy * ls, l.x,
+					Fy * ls, 0, -Fx * ls, -l.y,
+					0, ls, 0, 0,
+					0, 0, 0, 1,
+				);
+				im.setMatrixAt(i, m);
+				l.headX = l.x + l.fx * 1.9 * ls;
+				l.headY = l.y + l.fy * 1.9 * ls;
+				l.headZ = 3.5 * ls;
+			});
+			im.castShadow = true;
+			group.add(im);
+		}
+	}
+
+	// ---------------------------------------------------------------- signals
+
+	// one per approach, on the curb to the right of the stop line
+	const signals = [];
+	for (const lane of net.lanes) {
+		if (!lane.to) continue;
+		const rx = -lane.dy, ry = lane.dx;		// right-hand side (page coords, y down)
+		signals.push({
+			lane,
+			x: lane.bx + rx * (L / 2 + 5) - lane.dx * 2,
+			y: lane.by + ry * (L / 2 + 5) - lane.dy * 2,
+		});
+	}
+
+	return {
+		group,
+		lamps,
+		signals,
+		drawCalls,
+		units: units.length,
+		setMood(night) {
+			for (const { m, k } of emissiveMats) m.emissiveIntensity = night * k;
+		},
+	};
+}
