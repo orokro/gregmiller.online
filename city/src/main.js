@@ -29,7 +29,7 @@ const cfg = { ...CFG };
 
 const SETTINGS_KEY = 'city-demo-settings';
 const settings = Object.assign(
-	{ mood: 'night', tilt: true, debug: false, paused: false, seed: 1, density: cfg.density },
+	{ mood: 'night', tilt: true, debug: false, paused: false, seed: 1, density: cfg.density, posts: 8, roofTint: cfg.roofTint, roofUv: cfg.roofUvJitter },
 	(() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; } })(),
 );
 const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { } };
@@ -45,6 +45,11 @@ cfg.density = settings.density;
 
 const postsEl = document.getElementById('posts');
 makePosts(postsEl, settings.posts || 8, settings.seed);
+
+// sidebar drawer on small screens
+const sidebarEl = document.getElementById('sidebar');
+document.getElementById('menu').addEventListener('click', () => sidebarEl.classList.toggle('open'));
+const sidebarPinned = () => window.matchMedia('(min-width: 900px)').matches;
 
 // ------------------------------------------------------------------ three setup
 
@@ -107,6 +112,7 @@ function applyMood() {
 	u.vignette.value = mood.vignette + (settings.tilt ? 0.15 : 0);
 	u.tilt.value = settings.tilt ? 1 : 0;
 	city?.setMood(mood.windows);
+	city?.setRoofOptions({ tint: settings.roofTint, uv: settings.roofUv });
 	document.body.dataset.mood = settings.mood;
 }
 
@@ -130,16 +136,22 @@ const kit = new Kit(kitScene);
 
 // ------------------------------------------------------------------ city (re)build
 
-let city = null, net = null, traffic = null, layout = null, docW = 0, debugLines = null;
+let city = null, net = null, traffic = null, layout = null, frameCX = 0, debugLines = null;
 
+/**
+ * The city's frame (what it has to fill, page coords) and the content boxes.
+ * Left edge: the sidebar's inner edge when it's pinned, else the viewport edge.
+ */
 function readPage() {
-	docW = document.documentElement.clientWidth;
-	const docH = document.documentElement.scrollHeight;
+	const x0 = sidebarPinned() ? sidebarEl.getBoundingClientRect().right : 0;
+	const x1 = document.documentElement.clientWidth;
+	const y1 = document.documentElement.scrollHeight;
+	frameCX = (x0 + x1) / 2;
 	const boxes = [...postsEl.querySelectorAll('.post')].map(el => {
 		const r = el.getBoundingClientRect();
 		return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
 	});
-	return { docW, docH, boxes };
+	return { frame: { x0, y0: 0, x1, y1 }, boxes };
 }
 
 function rebuild() {
@@ -153,16 +165,28 @@ function rebuild() {
 	}
 
 	layout = computeLayout(page, cfg);
-	net = buildNetwork(layout, cfg);
-	traffic = new Traffic(net, cars.footprints, { seed: settings.seed, cfg });
+	const k = layout.k;
+	const prints = cars.footprints.map(f => ({ len: f.len * k, wid: f.wid * k }));
+	net = buildNetwork(layout, {
+		carLen: Math.max(...prints.map(f => f.len)),
+		carWid: Math.max(...prints.map(f => f.wid)),
+	});
+	traffic = new Traffic(net, prints, { seed: settings.seed, cfg: layout.cfg });
 	traffic.populate();
-	city = buildCity(layout, net, kit, lampScene, cfg, settings.seed);
+	city = buildCity(layout, net, kit, lampScene, layout.cfg, settings.seed);
 	scene.add(city.group);
 	applyMood();
 	buildDebug();
 
 	hud.set('build', `${(performance.now() - tb).toFixed(0)} ms, ${city.units} buildings`);
 	hud.set('net', `${net.lanes.length} lanes, ${net.inters.length} junctions`);
+	const sv = layout.solve;
+	const sideTxt = s => s.narrow ? 'narrow (block runs off edge)' : s.cropped ? 'avenue runs off edge' : `${s.n + 1} av ${Math.round(s.vals.A)}px, edge ${Math.round(s.vals.e / layout.D * 100)}%`;
+	hud.set('scale', `${layout.k.toFixed(2)}${layout.err > 1 ? ` (misfit ${layout.err.toFixed(0)}px)` : ''}`);
+	hud.set('left', sideTxt(sv.left));
+	hud.set('right', sideTxt(sv.right));
+	hud.set('top', `edge ${Math.round(sv.top.vals.e / layout.D * 100)}%, +${sv.top.n} rows`);
+	hud.set('bottom', `edge ${Math.round(sv.bottom.vals.e / layout.D * 100)}%, +${sv.bottom.n} rows`);
 }
 
 function buildDebug() {
@@ -171,7 +195,7 @@ function buildDebug() {
 	const pts = [], cols = [];
 	const p = { x: 0, y: 0, hx: 0, hy: 0 };
 	const seg = (s, c) => {
-		const n = s.shape === 'arc' ? 12 : 1;
+		const n = s.shape === 'line' ? 1 : 12;
 		for (let i = 0; i < n; i++) {
 			pointAt(s, s.len * i / n, p); pts.push(p.x, -p.y, 2);
 			pointAt(s, s.len * (i + 1) / n, p); pts.push(p.x, -p.y, 2);
@@ -196,7 +220,8 @@ const hud = new Hud(document.getElementById('hud'), settings, {
 		if (key === 'mood' || key === 'tilt') applyMood();
 		if (key === 'debug') buildDebug();
 		if (key === 'density') { cfg.density = settings.density; rebuild(); }
-		if (key === 'seed') { makePosts(postsEl, settings.posts || 8, settings.seed); rebuild(); }
+		if (key === 'seed' || key === 'posts') { makePosts(postsEl, settings.posts || 8, settings.seed); scheduleRebuild(); }
+		if (key === 'roofTint' || key === 'roofUv') city?.setRoofOptions({ tint: settings.roofTint, uv: settings.roofUv });
 	},
 });
 hud.set('assets', `${loadMs.toFixed(0)} ms`);
@@ -210,6 +235,7 @@ const scheduleRebuild = () => {
 };
 window.addEventListener('resize', scheduleRebuild);
 new ResizeObserver(scheduleRebuild).observe(postsEl);
+window.matchMedia('(min-width: 900px)').addEventListener('change', scheduleRebuild);
 
 view.resize();
 rebuild();
@@ -226,7 +252,7 @@ function frame(now) {
 	last = now;
 	renderer.info.reset();
 
-	view.sync(docW);
+	view.sync(frameCX);
 	const rect = view.rect;
 
 	if (!settings.paused) {
@@ -251,14 +277,15 @@ function frame(now) {
 
 	// lights
 	glow.begin();
-	cars.update(traffic.cars, rect, glow, mood.lights);
+	const k = layout.k;
+	cars.update(traffic.cars, rect, glow, mood.lights, k);
 	if (mood.lights > 0.01) {
 		const yA = rect.y - 200, yB = rect.y + rect.h + 200;
 		for (const l of city.lamps) {
 			if (l.y < yA || l.y > yB || l.headX === undefined) continue;
-			const k = mood.lights;
-			glow.add(l.headX + l.fx * 12, -(l.headY + l.fy * 12), 0.6, 84, 84, 1, 0, 0.16 * k, 0.11 * k, 0.06 * k);
-			glow.add(l.headX, -l.headY, l.headZ, 9, 9, 1, 0, 3.2 * k, 2.4 * k, 1.4 * k);
+			const i = mood.lights;
+			glow.add(l.headX + l.fx * 16 * k, -(l.headY + l.fy * 16 * k), 0.6, 110 * k, 110 * k, 1, 0, 0.16 * i, 0.11 * i, 0.06 * i);
+			glow.add(l.headX, -l.headY, l.headZ, 11 * k, 11 * k, 1, 0, 3.2 * i, 2.4 * i, 1.4 * i);
 		}
 	}
 	const sigK = 0.35 + mood.lights * 0.9;
@@ -267,8 +294,9 @@ function frame(now) {
 		const lane = sg.lane;
 		const front = lane.cars[lane.cars.length - 1];
 		const waiting = front && front.next && !front.granted && lane.len - front.s < cfg.requestDist;
-		if (waiting) glow.add(sg.x, -sg.y, 16, 9, 9, 1, 0, 3.0 * sigK, 0.15 * sigK, 0.1 * sigK);
-		else glow.add(sg.x, -sg.y, 16, 9, 9, 1, 0, 0.15 * sigK, 2.4 * sigK, 0.8 * sigK);
+		const ss = 11 * k;
+		if (waiting) glow.add(sg.x, -sg.y, 20 * k, ss, ss, 1, 0, 3.0 * sigK, 0.15 * sigK, 0.1 * sigK);
+		else glow.add(sg.x, -sg.y, 20 * k, ss, ss, 1, 0, 0.15 * sigK, 2.4 * sigK, 0.8 * sigK);
 	}
 	glow.end();
 

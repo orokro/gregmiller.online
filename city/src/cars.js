@@ -98,12 +98,13 @@ export class CarRenderer {
 	 * @param {{x:number,y:number,w:number,h:number}} rect - visible page rect
 	 * @param {import('./glow.js').Glow} glow
 	 * @param {number} lights - 0..1, how lit the head/tail lights are (night = 1)
+	 * @param {number} [k] - global layout scale
 	 */
-	update(cars, rect, glow, lights) {
+	update(cars, rect, glow, lights, k = 1) {
 
 		const counts = this._counts;
 		counts.fill(0);
-		const pad = 80;
+		const pad = 80 * k;
 		const y0 = rect.y - pad, y1 = rect.y + rect.h + pad;
 		const m = this._m.elements;
 
@@ -117,9 +118,9 @@ export class CarRenderer {
 			const wx = car.x, wy = -car.y;
 
 			// rotation about Z taking +Y to (hx, hy)
-			m[0] = hy; m[1] = -hx; m[2] = 0; m[3] = 0;
-			m[4] = hx; m[5] = hy; m[6] = 0; m[7] = 0;
-			m[8] = 0; m[9] = 0; m[10] = 1; m[11] = 0;
+			m[0] = hy * k; m[1] = -hx * k; m[2] = 0; m[3] = 0;
+			m[4] = hx * k; m[5] = hy * k; m[6] = 0; m[7] = 0;
+			m[8] = 0; m[9] = 0; m[10] = k; m[11] = 0;
 			m[12] = wx; m[13] = wy; m[14] = 0; m[15] = 1;
 			for (const p of t.parts)
 				p.setMatrixAt(i, this._m);
@@ -128,14 +129,15 @@ export class CarRenderer {
 				const fl = car.len * 0.5, sw = car.wid * 0.32;
 				const sx = -hy, sy = hx;			// sideways (perpendicular to heading)
 				const hl = 2.2 * lights, tl = (car.braking ? 3.0 : 1.1) * Math.max(lights, 0.25);
+				const z = 6 * k, hs = 8 * k, ts = 7 * k;
 				// headlights
-				glow.add(wx + hx * fl + sx * sw, wy + hy * fl + sy * sw, 6, 7, 7, 1, 0, 1.0 * hl, 0.9 * hl, 0.7 * hl);
-				glow.add(wx + hx * fl - sx * sw, wy + hy * fl - sy * sw, 6, 7, 7, 1, 0, 1.0 * hl, 0.9 * hl, 0.7 * hl);
+				glow.add(wx + hx * fl + sx * sw, wy + hy * fl + sy * sw, z, hs, hs, 1, 0, 1.0 * hl, 0.9 * hl, 0.7 * hl);
+				glow.add(wx + hx * fl - sx * sw, wy + hy * fl - sy * sw, z, hs, hs, 1, 0, 1.0 * hl, 0.9 * hl, 0.7 * hl);
 				// beam on the road
-				glow.add(wx + hx * (fl + 22), wy + hy * (fl + 22), 1, 46, 26, hx, hy, 0.30 * lights, 0.27 * lights, 0.2 * lights);
+				glow.add(wx + hx * (fl + 30 * k), wy + hy * (fl + 30 * k), 1, 62 * k, 34 * k, hx, hy, 0.30 * lights, 0.27 * lights, 0.2 * lights);
 				// tail lights
-				glow.add(wx - hx * fl + sx * sw, wy - hy * fl + sy * sw, 6, 6, 6, 1, 0, 1.6 * tl, 0.08 * tl, 0.05 * tl);
-				glow.add(wx - hx * fl - sx * sw, wy - hy * fl - sy * sw, 6, 6, 6, 1, 0, 1.6 * tl, 0.08 * tl, 0.05 * tl);
+				glow.add(wx - hx * fl + sx * sw, wy - hy * fl + sy * sw, z, ts, ts, 1, 0, 1.6 * tl, 0.08 * tl, 0.05 * tl);
+				glow.add(wx - hx * fl - sx * sw, wy - hy * fl - sy * sw, z, ts, ts, 1, 0, 1.6 * tl, 0.08 * tl, 0.05 * tl);
 			}
 		}
 

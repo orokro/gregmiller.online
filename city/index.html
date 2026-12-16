@@ -11,16 +11,34 @@
 
 	<canvas id="city"></canvas>
 
-	<header class="hero">
-		<h1>gregmiller.online</h1>
-		<p>City theme demo &middot; scroll down</p>
-	</header>
+	<!-- like the site's AppSidebar: fixed on the left, pinned from 900px, a drawer below -->
+	<aside id="sidebar">
+		<div class="brand">
+			<div class="logo">GM</div>
+			<div>
+				<div class="name">gregmiller.online</div>
+				<div class="tag">city theme demo</div>
+			</div>
+		</div>
+		<nav>
+			<a href="#">Home</a>
+			<a href="#">Blog</a>
+			<a href="#">3D Modeling</a>
+			<a href="#">Graffiti Yards</a>
+			<a href="#">Music &amp; Articles</a>
+			<a href="#">About</a>
+		</nav>
+		<section id="hud"></section>
+	</aside>
+	<button id="menu" aria-label="Menu">&#9776;</button>
 
-	<main id="posts"></main>
+	<div class="app-main">
+		<header class="hero">
+			<h1>Latest Posts</h1>
+		</header>
+		<main id="posts"></main>
+	</div>
 
-	<footer class="foot">end of page</footer>
-
-	<aside id="hud"></aside>
 	<div id="loading">Loading city&hellip;</div>
 
 	<script type="module" src="./src/main.js"></script>

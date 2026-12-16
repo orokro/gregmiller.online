@@ -58,16 +58,16 @@ export class View {
 	/**
 	 * Aims the camera at the current scroll position.
 	 *
-	 * @param {number} docW - document width (the eye stays centred on it horizontally)
+	 * @param {number} cx - page x the eye stays centred on horizontally (the city frame's centre)
 	 */
-	sync(docW) {
+	sync(cx) {
 
 		const D = this.cfg.cameraZ;
 		const left = window.scrollX, top = window.scrollY;
 		const w = this.width, h = this.height;
 		this.rect = { x: left, y: top, w, h };
 
-		const ex = docW / 2;
+		const ex = cx;
 		const ey = -(top + h / 2);
 
 		const near = 40, far = D + 400;

@@ -26,6 +26,14 @@ const FIRE = ['FE_A', 'FE_B'];
 // warm, slightly faded tints for facades and cornices
 const TINTS = [0xffffff, 0xf2e6d8, 0xe8d5c0, 0xd9c7b8, 0xf5efe6, 0xcfc2b5, 0xe6d0c8, 0xd6d0c4].map(c => new THREE.Color(c));
 
+// roof tones: light and dark greys, tar, cool blue-greys, warm sandy, a hint of green
+const ROOF_TINTS = [
+	0xffffff, 0xd9d9d9, 0xa9a9a9, 0x8a8784, 0x5d5a57, 0x3f3d3c,	// greys -> tar
+	0xb7c3d4, 0x98a8bf, 0x7f8fa6,								// blue-grey
+	0xe8d2b0, 0xd5b48e, 0xc9a07c,								// warm
+	0xc6cdb8,													// green-grey
+].map(c => new THREE.Color(c));
+
 
 /**
  * Pulls the kit apart into reusable pieces (geometry baked into kit space + material).
@@ -179,7 +187,6 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 	const S = cfg.kitScale;
 	const DFULL = KIT_D * S;
 	const { bounds } = layout;
-	const L = cfg.lane;
 
 	// ---------------------------------------------------------------- materials
 
@@ -223,35 +230,27 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 
 	// ---------------------------------------------------------------- lane markings
 
-	const marks = [];			// {x, y, w, h, color} page coords, axis-aligned
+	const marks = [];			// {x, y, w, h, c} page coords, axis-aligned
 	const yellow = new THREE.Color(1.0, 0.78, 0.2), white = new THREE.Color(0.9, 0.9, 0.88);
-	const edge = L + cfg.setback;
-	const hSpans = [];
-	const vx = layout.vStreets;
-	layout.hStreets.forEach(hy => {
-		const xs = [bounds.x0];
-		vx.forEach(x => xs.push(x - edge, x + edge));
-		xs.push(bounds.x1);
-		for (let i = 0; i < xs.length; i += 2) hSpans.push({ y: hy, x0: xs[i], x1: xs[i + 1] });
-	});
-	for (const s of hSpans) {
-		marks.push({ x: (s.x0 + s.x1) / 2, y: s.y - 2.2, w: s.x1 - s.x0, h: 1.6, c: yellow });
-		marks.push({ x: (s.x0 + s.x1) / 2, y: s.y + 2.2, w: s.x1 - s.x0, h: 1.6, c: yellow });
-	}
-	vx.forEach(x => {
-		for (let k = 0; k < layout.hStreets.length - 1; k++) {
-			const y0 = layout.hStreets[k] + edge, y1 = layout.hStreets[k + 1] - edge;
-			if (y1 <= y0) continue;
-			marks.push({ x: x - 2.2, y: (y0 + y1) / 2, w: 1.6, h: y1 - y0, c: yellow });
-			marks.push({ x: x + 2.2, y: (y0 + y1) / 2, w: 1.6, h: y1 - y0, c: yellow });
-		}
-	});
-	// stop lines + crosswalk stripes on every approach
+	const lw = 1.6 * (cfg.k || 1), gap = 2.2 * (cfg.k || 1);
 	for (const lane of net.lanes) {
-		if (!lane.to) continue;
-		const horiz = lane.dy === 0;
-		if (horiz) marks.push({ x: lane.bx - lane.dx * 1.5, y: lane.by, w: 2.5, h: L - 4, c: white });
-		else marks.push({ x: lane.bx, y: lane.by - lane.dy * 1.5, w: L - 4, h: 2.5, c: white });
+		// double yellow centre line, drawn once per street segment (from the +x / +y lane)
+		if (lane.dx > 0.5) {
+			const cy = lane.ay - lane.w / 2;
+			const x0 = Math.min(lane.ax, lane.bx), x1 = Math.max(lane.ax, lane.bx);
+			marks.push({ x: (x0 + x1) / 2, y: cy - gap, w: x1 - x0, h: lw, c: yellow });
+			marks.push({ x: (x0 + x1) / 2, y: cy + gap, w: x1 - x0, h: lw, c: yellow });
+		} else if (lane.dy > 0.5) {
+			const cx = lane.ax + lane.w / 2;
+			const y0 = Math.min(lane.ay, lane.by), y1 = Math.max(lane.ay, lane.by);
+			marks.push({ x: cx - gap, y: (y0 + y1) / 2, w: lw, h: y1 - y0, c: yellow });
+			marks.push({ x: cx + gap, y: (y0 + y1) / 2, w: lw, h: y1 - y0, c: yellow });
+		}
+		// stop line
+		if (lane.to) {
+			if (lane.dy === 0) marks.push({ x: lane.bx - lane.dx * 1.5, y: lane.by, w: 2.5, h: lane.w - 4, c: white });
+			else marks.push({ x: lane.bx, y: lane.by - lane.dy * 1.5, w: lane.w - 4, h: 2.5, c: white });
+		}
 	}
 	if (marks.length) {
 		const im = new THREE.InstancedMesh(
@@ -287,7 +286,8 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 	const decor = kit.pieces('Window_Decor');
 	const store = kit.pieces('Store_Windows');
 
-	const units = [];			// for lamps
+	const units = [];
+	const roofs = [];			// roof instances (own batch: per-building tint + UV)
 	const fills = [];
 
 	/**
@@ -310,7 +310,16 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 		);
 
 		const tint = pick(TINTS);
-		bat.addPieces(base, M);
+		for (const pc of base) {
+			if (pc.mat.name === 'Roof') {
+				roofs.push({
+					M,
+					color: ROOF_TINTS[Math.floor(rand() * ROOF_TINTS.length)],
+					// texture scale + offset
+					uv: [0.55 + rand() * 1.3, 0.55 + rand() * 1.3, rand(), rand()],
+				});
+			} else bat.add(pc.geom, pc.mat, M);
+		}
 		bat.addPieces(facade, M, tint, pick(facades));
 		const lit = rand() < 0.55;
 		const wi = Math.floor(rand() * winLit.length);
@@ -391,6 +400,7 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 	}
 
 	const drawCalls = bat.build(group);
+	const roofCtl = buildRoofs(group, base.find(pc => pc.mat.name === 'Roof'), roofs, cfg);
 
 	if (fills.length) {
 		const roofMat = new THREE.MeshStandardMaterial({ color: 0x55504a, roughness: 0.95 });
@@ -408,27 +418,28 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 
 	// ---------------------------------------------------------------- street lamps
 
+	// On every sidewalk (block side facing a street), on a page-wide grid. Sides facing
+	// up/left sit half a step off from sides facing down/right, so the two sides of a street
+	// alternate instead of standing arm-to-arm.
 	const lamps = [];
-	const spacing = 190;
+	const spacing = 230 * (cfg.k || 1);
+	const endPad = 40 * (cfg.k || 1);
+	const curbIn = 7 * (cfg.k || 1);
 	for (const b of layout.blocks) {
 		const { x0, y0, x1, y1 } = b.rect;
+		const f = b.faces;
 		const sides = [];
-		if (b.faces.up) sides.push({ ax: x0, ay: y0, bx: x1, by: y0, fx: 0, fy: -1 });
-		if (b.faces.down) sides.push({ ax: x0, ay: y1, bx: x1, by: y1, fx: 0, fy: 1 });
-		if (b.faces.left) sides.push({ ax: x0, ay: y0, bx: x0, by: y1, fx: -1, fy: 0 });
-		if (b.faces.right) sides.push({ ax: x1, ay: y0, bx: x1, by: y1, fx: 1, fy: 0 });
-		for (const s of sides) {
-			const len = Math.hypot(s.bx - s.ax, s.by - s.ay);
-			const n = Math.floor((len - 60) / spacing);
-			for (let i = 0; i < n; i++) {
-				const t = 30 + (i + 0.5) * ((len - 60) / n);
-				const ux = (s.bx - s.ax) / len, uy = (s.by - s.ay) / len;
-				// stand on the sidewalk, a little in from the curb
-				lamps.push({
-					x: s.ax + ux * t - s.fx * 5,
-					y: s.ay + uy * t - s.fy * 5,
-					fx: s.fx, fy: s.fy,
-				});
+		if (f.up) sides.push({ axis: 'x', a: x0, b: x1, at: y0, fx: 0, fy: -1, phase: 0.5 });
+		if (f.down) sides.push({ axis: 'x', a: x0, b: x1, at: y1, fx: 0, fy: 1, phase: 0 });
+		if (f.left) sides.push({ axis: 'y', a: y0, b: y1, at: x0, fx: -1, fy: 0, phase: 0.5 });
+		if (f.right) sides.push({ axis: 'y', a: y0, b: y1, at: x1, fx: 1, fy: 0, phase: 0 });
+		for (const sd of sides) {
+			const first = Math.ceil((sd.a + endPad) / spacing - sd.phase);
+			for (let i = first; (i + sd.phase) * spacing <= sd.b - endPad; i++) {
+				const t = (i + sd.phase) * spacing;
+				lamps.push(sd.axis === 'x'
+					? { x: t, y: sd.at - sd.fy * curbIn, fx: sd.fx, fy: sd.fy }
+					: { x: sd.at - sd.fx * curbIn, y: t, fx: sd.fx, fy: sd.fy });
 			}
 		}
 	}
@@ -439,7 +450,7 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 		if (mesh) {
 			lampScene.updateMatrixWorld(true);
 			const g = toFloatGeometry(mesh.geometry).applyMatrix4(mesh.matrixWorld);
-			const ls = 15;		// px per lamp-model unit (~56px tall)
+			const ls = 19 * (cfg.k || 1);		// px per lamp-model unit (~70px tall)
 			// model: Y up, arm along +X  ->  world: Z up, arm along the facing direction
 			const im = new THREE.InstancedMesh(g, mesh.material, lamps.length);
 			lamps.forEach((l, i) => {
@@ -469,8 +480,8 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 		const rx = -lane.dy, ry = lane.dx;		// right-hand side (page coords, y down)
 		signals.push({
 			lane,
-			x: lane.bx + rx * (L / 2 + 5) - lane.dx * 2,
-			y: lane.by + ry * (L / 2 + 5) - lane.dy * 2,
+			x: lane.bx + rx * (lane.w / 2 + 6) - lane.dx * 2,
+			y: lane.by + ry * (lane.w / 2 + 6) - lane.dy * 2,
 		});
 	}
 
@@ -482,6 +493,61 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 		units: units.length,
 		setMood(night) {
 			for (const { m, k } of emissiveMats) m.emissiveIntensity = night * k;
+		},
+		setRoofOptions(opts) {
+			roofCtl?.set(opts);
+		},
+	};
+}
+
+
+/**
+ * Roofs get their own InstancedMesh so each building can have its own roof tone and,
+ * optionally, its own texture scale/offset (breaks up the repetition from above).
+ */
+function buildRoofs(group, piece, roofs, cfg) {
+
+	if (!piece || !roofs.length) return null;
+
+	const mat = piece.mat.clone();
+	if (mat.map) {
+		mat.map = mat.map.clone();
+		mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping;
+		mat.map.needsUpdate = true;
+	}
+	const uRoofUv = { value: cfg.roofUvJitter ? 1 : 0 };
+	mat.onBeforeCompile = (shader) => {
+		shader.uniforms.uRoofUv = uRoofUv;
+		shader.vertexShader = shader.vertexShader
+			.replace('#include <common>', '#include <common>\nattribute vec4 aRoofUv;\nuniform float uRoofUv;')
+			.replace('#include <uv_vertex>', `#include <uv_vertex>
+				#ifdef USE_MAP
+					vMapUv = vMapUv * mix(vec2(1.0), aRoofUv.xy, uRoofUv) + aRoofUv.zw * uRoofUv;
+				#endif`);
+	};
+	mat.customProgramCacheKey = () => 'city-roof';
+
+	const geom = piece.geom.clone();
+	const uv = new Float32Array(roofs.length * 4);
+	roofs.forEach((r, i) => uv.set(r.uv, i * 4));
+	geom.setAttribute('aRoofUv', new THREE.InstancedBufferAttribute(uv, 4));
+
+	const im = new THREE.InstancedMesh(geom, mat, roofs.length);
+	roofs.forEach((r, i) => im.setMatrixAt(i, r.M));
+	const white = new THREE.Color(1, 1, 1);
+	const setTint = on => {
+		roofs.forEach((r, i) => im.setColorAt(i, on ? r.color : white));
+		im.instanceColor.needsUpdate = true;
+	};
+	setTint(cfg.roofTint);
+	im.castShadow = im.receiveShadow = true;
+	im.computeBoundingSphere();
+	group.add(im);
+
+	return {
+		set({ tint, uv: uvOn }) {
+			if (tint !== undefined) setTint(tint);
+			if (uvOn !== undefined) uRoofUv.value = uvOn ? 1 : 0;
 		},
 	};
 }

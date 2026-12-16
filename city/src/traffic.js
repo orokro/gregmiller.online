@@ -110,8 +110,8 @@ export class Traffic {
 			granted: false,
 			reqT: -1,
 			waitT: 0,
-			held: null,			// [{it, cell, exit}] cells it holds
-			movS: 0,			// distance travelled since entering the held movement
+			held: null,			// [{it, cell, exit, mov, start}] cells it holds (can span two intersections)
+			odo: 0,				// total distance driven (cell release is measured against it)
 			reserved: 0,		// length it reserved in its exit lane
 			reservedLane: null,
 			x: 0, y: 0, hx: 1, hy: 0,
@@ -152,6 +152,10 @@ export class Traffic {
 		}
 		// don't start inside a stop-line queue zone
 		if (lane.to && lane.len - s < this.cfg.requestDist)
+			return false;
+		// ...or in the space at the start of the lane that's promised to cars coming through
+		// the intersection behind (they were let in because that space was free)
+		if (lane.from && s - car.len / 2 < lane.incoming + car.len * 2 + this.cfg.minGap)
 			return false;
 
 		car.v = car.v0 * 0.8;
@@ -302,9 +306,9 @@ export class Traffic {
 			let cellsOk = true;
 			for (const c of mv.cells) {
 				if (blocked.has(c.cell)) { cellsOk = false; break; }
-				for (const h of it.holders[c.cell]) {
+				for (const hm of it.holders[c.cell].values()) {
 					// only share with cars ahead on the exact same path
-					if (h.heldMov !== mv) { cellsOk = false; break; }
+					if (hm !== mv) { cellsOk = false; break; }
 				}
 				if (!cellsOk) break;
 			}
@@ -313,10 +317,10 @@ export class Traffic {
 			if (cellsOk && room) {
 				car.granted = true;
 				car.waitT = 0;
-				car.held = mv.cells.map(c => ({ it, cell: c.cell, exit: c.exit }));
-				car.heldMov = mv;
-				car.movS = -Infinity;
-				for (const c of mv.cells) it.holders[c.cell].add(car);
+				// keep anything still held from the previous intersection (short blocks)
+				const add = mv.cells.map(c => ({ it, cell: c.cell, exit: c.exit, mov: mv, start: null }));
+				car.held = car.held ? car.held.concat(add) : add;
+				for (const c of mv.cells) it.holders[c.cell].set(car, mv);
 				car.reserved = car.len + cfg.minGap;
 				car.reservedLane = mv.outLane;
 				mv.outLane.incoming += car.reserved;
@@ -340,30 +344,27 @@ export class Traffic {
 
 	_releaseAll(car) {
 		if (!car.held) return;
-		for (const h of car.held) h.it.holders[h.cell].delete(car);
+		for (const h of car.held) if (!h.released) h.it.holders[h.cell].delete(car);
 		car.held = null;
-		car.heldMov = null;
 	}
 
 
 	/**
-	 * Gives back cells the car's rear bumper has left.
+	 * Gives back cells the car's body has left. Cell exits are measured as the car's centre
+	 * progress along that movement (the whole body is swept, see roads.js).
 	 */
 	_release(car) {
-		if (!car.held || car.movS === -Infinity) return;
-		const rear = car.movS - car.len / 2;
+		if (!car.held) return;
 		let left = 0;
 		for (const h of car.held) {
 			if (h.released) continue;
-			if (rear > h.exit + 1) {
-				h.it.holders[h.cell].delete(car);
+			if (h.start !== null && car.odo - h.start > h.exit + 1) {
+				// only drop it if this car is still the one registered for it
+				if (h.it.holders[h.cell].get(car) === h.mov) h.it.holders[h.cell].delete(car);
 				h.released = true;
 			} else left++;
 		}
-		if (!left) {
-			car.held = null;
-			car.heldMov = null;
-		}
+		if (!left) car.held = null;
 	}
 
 
@@ -488,7 +489,7 @@ export class Traffic {
 			const { ds, v } = moves[i];
 			car.v = v;
 			car.s += ds;
-			if (car.held) car.movS += ds;
+			car.odo += ds;
 
 			while (car.s > car.seg.len) {
 				const seg = car.seg;
@@ -500,7 +501,10 @@ export class Traffic {
 					this._remove(seg.cars, car);
 					car.seg = car.next;
 					car.s = over;
-					car.movS = over;
+					// progress along this movement starts now
+					if (car.held)
+						for (const h of car.held)
+							if (h.mov === car.seg && h.start === null) h.start = car.odo - over;
 					this._insertSorted(car.seg.cars, car);
 				} else {
 					const out = seg.outLane;

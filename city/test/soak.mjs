@@ -20,23 +20,24 @@ const seed = +(process.argv[5] || 1);
 const density = process.argv[6] ? +process.argv[6] : CFG.density;
 const cfg = { ...CFG, density, maxCars: 400 };
 
-// dummy page: a centred column of posts with random heights
-let y = 260;
+// dummy page: a sidebar (260px, desktop) and a centred column of posts with random heights
+const side = docW >= 900 ? 260 : 0;
+const colW = Math.min(760, docW - side - 40);
+let y = 230;
 const boxes = [];
 for (let i = 0; i < posts; i++) {
 	const h = 200 + ((i * 7919 + seed * 104729) % 500);
-	const w = Math.min(680, docW - 40);
-	boxes.push({ x: (docW - w) / 2, y, w, h });
+	boxes.push({ x: side + (docW - side - colW) / 2, y, w: colW, h });
 	y += h + 170;
 }
-const docH = y + 100;
+const docH = y + 90;
 
-const layout = computeLayout({ docW, docH, boxes }, cfg);
-const net = buildNetwork(layout, cfg);
-const carTypes = [26, 31, 33, 35, 36, 38, 40].map(len => ({ len, wid: 15 }));
-const tr = new Traffic(net, carTypes, { seed, cfg });
+const layout = computeLayout({ frame: { x0: side, y0: 0, x1: docW, y1: docH }, boxes }, cfg);
+const carTypes = [26, 31, 33, 35, 36, 38, 40].map(len => ({ len: len * 1.4 * layout.k, wid: 20 * layout.k }));
+const net = buildNetwork(layout, { carLen: Math.max(...carTypes.map(c => c.len)), carWid: Math.max(...carTypes.map(c => c.wid)) });
+const tr = new Traffic(net, carTypes, { seed, cfg: layout.cfg });
 tr.populate();
-
+console.log(`scale ${layout.k}, avenues ${layout.vStreets.length}, streets ${layout.hStreets.length}, solve err ${layout.err.toFixed(1)}`);
 console.log(`doc ${docW}x${docH}, lanes ${net.lanes.length}, inters ${net.inters.length}, movements ${net.movements.length}, target ${tr.target}, start ${tr.cars.length}`);
 
 // oriented-rectangle overlap (SAT)
@@ -89,7 +90,7 @@ for (let i = 0; i < steps; i++) {
 		for (let a = 0; a < cs.length; a++)
 			for (let b = a + 1; b < cs.length; b++) {
 				const A = cs[a], B = cs[b];
-				if (Math.abs(A.x - B.x) > 45 || Math.abs(A.y - B.y) > 45) continue;
+				if (Math.abs(A.x - B.x) > 80 || Math.abs(A.y - B.y) > 80) continue;
 				if (overlap(A, B)) {
 					overlaps++;
 					if (firstOverlaps.length < 5) firstOverlaps.push(`t=${tr.time.toFixed(1)} #${A.id} ${A.seg.kind}${A.seg.id}(${A.seg.type || ''}) s=${A.s.toFixed(1)} vs #${B.id} ${B.seg.kind}${B.seg.id}(${B.seg.type || ''}) s=${B.s.toFixed(1)}`);
@@ -111,4 +112,14 @@ firstOverlaps.forEach(s => console.log('   ', s));
 console.log(`longest stationary: ${worstStill.toFixed(1)}s (car #${worstStillCar?.id} on ${worstStillCar?.seg?.kind} ${worstStillCar?.seg?.id})`);
 const stuckNow = tr.cars.filter(c => (still.get(c.id) || 0) > 15);
 console.log(`stuck >15s at end: ${stuckNow.length}`);
-process.exit(overlaps || stuckNow.length ? 1 : 0);
+
+// every intersection cell reservation must belong to a live car that still means to hold it
+const live = new Set(tr.cars);
+let leaks = 0;
+for (const it of net.inters)
+	it.holders.forEach((m, cell) => {
+		for (const car of m.keys())
+			if (!live.has(car) || !car.held || !car.held.some(h => h.it === it && h.cell === cell && !h.released)) leaks++;
+	});
+console.log(`leaked reservations: ${leaks}`);
+process.exit(overlaps || stuckNow.length || leaks ? 1 : 0);
