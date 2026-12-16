@@ -39,6 +39,7 @@ export const CFG = {
 
 	// ---- roofs ----
 	roofTint: true,			// vary roof colour per building
+	roofSaturation: 0.5,	// how colourful the roof tones are (0 = greys only, 1 = full palette)
 	roofUvJitter: true,		// vary roof texture scale/offset per building
 
 	// ---- cars ----

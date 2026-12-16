@@ -26,6 +26,7 @@ export class Hud {
 			</label>
 			<label><span>Tilt-shift</span><input type="checkbox" data-key="tilt"></label>
 			<label><span>Roof tones</span><input type="checkbox" data-key="roofTint"></label>
+			<label>Roof colour <input type="range" data-key="roofSat" min="0" max="1" step="0.05"></label>
 			<label><span>Roof UV variety</span><input type="checkbox" data-key="roofUv"></label>
 			<label><span>Show lanes</span><input type="checkbox" data-key="debug"></label>
 			<label><span>Pause traffic</span><input type="checkbox" data-key="paused"></label>
@@ -39,7 +40,7 @@ export class Hud {
 			const key = input.dataset.key;
 			if (input.type === 'checkbox') input.checked = !!settings[key];
 			else input.value = settings[key];
-			input.addEventListener('change', () => {
+			input.addEventListener(input.dataset.key === 'roofSat' ? 'input' : 'change', () => {
 				settings[key] = input.type === 'checkbox' ? input.checked
 					: (input.type === 'range' || input.type === 'number') ? +input.value : input.value;
 				onChange(key);

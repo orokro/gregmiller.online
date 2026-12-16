@@ -17,6 +17,7 @@ import { toFloatGeometry } from './geom.js';
 import { rng } from './traffic.js';
 
 const KIT_W = 2.0, KIT_D = 3.27, KIT_H = 4.63;
+const SIDEWALK = 0.73;		// depth of the kit's sidewalk, kit units
 
 const ROOF_ITEMS = ['Big_Vent', 'Chimney', 'Duct', 'Roof_AC', 'RoofExit', 'Skylight', 'Vent_01', 'Vent_02', 'Vent_03', 'WaterTank'];
 const CORNICES = ['Cornice_01', 'Cornice_02', 'Cornice_03'];
@@ -287,6 +288,7 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 	const store = kit.pieces('Store_Windows');
 
 	const units = [];
+	const endWalks = [];		// sidewalk strips at the ends of side columns
 	const roofs = [];			// roof instances (own batch: per-building tint + UV)
 	const fills = [];
 
@@ -388,7 +390,18 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 
 		if (f.up) row(x0, y0, x1, y0, 0, -1, dv);
 		if (f.down) row(x0, y1, x1, y1, 0, 1, dv);
-		const ry0 = y0 + (f.up ? dv : 0), ry1 = y1 - (f.down ? dv : 0);
+		let ry0 = y0 + (f.up ? dv : 0), ry1 = y1 - (f.down ? dv : 0);
+
+		// side columns only face their avenue; give their ends a short sidewalk onto the
+		// crossing streets so those streets get curbs and lamps too
+		if (b.kind === 'column' && !f.up && !f.down) {
+			const sw = Math.min(SIDEWALK * S, (y1 - y0) / 4);
+			endWalks.push({ x0, x1, y0, y1: y0 + sw, faces: 'up' });
+			endWalks.push({ x0, x1, y0: y1 - sw, y1, faces: 'down' });
+			ry0 += sw;
+			ry1 -= sw;
+		}
+
 		if (f.left) row(x0, ry0, x0, ry1, -1, 0, dh);
 		if (f.right) row(x1, ry0, x1, ry1, 1, 0, dh);
 
@@ -413,6 +426,21 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 			im.setMatrixAt(i, m);
 		});
 		im.castShadow = im.receiveShadow = true;
+		group.add(im);
+	}
+
+	if (endWalks.length) {
+		const swPiece = base.find(pc => pc.mat.name === 'Sidewalk');
+		const h = swPiece ? Math.max(0.5, swPiece.geom.boundingBox.max.y * S) : 3;
+		const mat = new THREE.MeshStandardMaterial({ color: 0x77777a, roughness: 0.9 });
+		const g = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5);
+		const im = new THREE.InstancedMesh(g, mat, endWalks.length);
+		const m = new THREE.Matrix4();
+		endWalks.forEach((r, i) => {
+			m.makeScale(r.x1 - r.x0, r.y1 - r.y0, h).setPosition((r.x0 + r.x1) / 2, -(r.y0 + r.y1) / 2, 0);
+			im.setMatrixAt(i, m);
+		});
+		im.receiveShadow = true;
 		group.add(im);
 	}
 
@@ -442,6 +470,16 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 					: { x: sd.at - sd.fx * curbIn, y: t, fx: sd.fx, fy: sd.fy });
 			}
 		}
+	}
+
+	for (const w of endWalks) {
+		if (w.x1 - w.x0 < 40 * (cfg.k || 1)) continue;
+		const t = w.faces === 'up' ? 0.3 : 0.7;
+		lamps.push({
+			x: w.x0 + (w.x1 - w.x0) * t,
+			y: w.faces === 'up' ? w.y0 + curbIn : w.y1 - curbIn,
+			fx: 0, fy: w.faces === 'up' ? -1 : 1,
+		});
 	}
 
 	if (lampScene && lamps.length) {
@@ -535,18 +573,28 @@ function buildRoofs(group, piece, roofs, cfg) {
 	const im = new THREE.InstancedMesh(geom, mat, roofs.length);
 	roofs.forEach((r, i) => im.setMatrixAt(i, r.M));
 	const white = new THREE.Color(1, 1, 1);
-	const setTint = on => {
-		roofs.forEach((r, i) => im.setColorAt(i, on ? r.color : white));
+	const tmp = new THREE.Color();
+	let tintOn = cfg.roofTint, sat = cfg.roofSaturation ?? 0.5;
+	// tone stays, colourfulness scales with sat (0 = grey of the same brightness)
+	const apply = () => {
+		roofs.forEach((r, i) => {
+			if (!tintOn) { im.setColorAt(i, white); return; }
+			const l = r.color.r * 0.2126 + r.color.g * 0.7152 + r.color.b * 0.0722;
+			tmp.setRGB(l, l, l).lerp(r.color, sat);
+			im.setColorAt(i, tmp);
+		});
 		im.instanceColor.needsUpdate = true;
 	};
-	setTint(cfg.roofTint);
+	apply();
 	im.castShadow = im.receiveShadow = true;
 	im.computeBoundingSphere();
 	group.add(im);
 
 	return {
-		set({ tint, uv: uvOn }) {
-			if (tint !== undefined) setTint(tint);
+		set({ tint, uv: uvOn, saturation }) {
+			if (tint !== undefined) tintOn = tint;
+			if (saturation !== undefined) sat = saturation;
+			if (tint !== undefined || saturation !== undefined) apply();
 			if (uvOn !== undefined) uRoofUv.value = uvOn ? 1 : 0;
 		},
 	};

@@ -87,8 +87,10 @@ used; signals are glow sprites.
   ground plane matches the DOM exactly, anything with height parallaxes.
 - Everything is instanced: one InstancedMesh per (kit part, material) and per (car, part),
   ~190 draw calls in total including shadows and post.
-- Post: HDR scene target with MSAA, bloom, ACES, grade, vignette, grain, and tilt-shift
-  (blur outside a horizontal band). See src/post.js.
+- Post: HDR scene target with MSAA, bloom (mip chain: stepped downsample + tent upsample, so
+  small lights don't turn into flickering blocks), ACES, grade, vignette, grain, and an
+  optional tilt-shift (off by default; doesn't sell the miniature look from straight above).
+  See src/post.js.
 - Night/dusk/day moods: src/main.js `MOODS`.
 
 ## Tuning
@@ -99,7 +101,8 @@ traffic density and speeds, driving model).
 ## Roofs
 
 Each building's roof gets a tone (greys, tar, blue-grey, warm) and optionally its own
-texture scale/offset (`roofTint`, `roofUvJitter` in config, toggles in the sidebar).
+texture scale/offset (`roofTint`, `roofSaturation`, `roofUvJitter` in config; toggles and a
+"Roof colour" slider in the sidebar).
 
 ## Not done yet
 

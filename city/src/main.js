@@ -29,7 +29,7 @@ const cfg = { ...CFG };
 
 const SETTINGS_KEY = 'city-demo-settings';
 const settings = Object.assign(
-	{ mood: 'night', tilt: true, debug: false, paused: false, seed: 1, density: cfg.density, posts: 8, roofTint: cfg.roofTint, roofUv: cfg.roofUvJitter },
+	{ mood: 'night', tilt: false, debug: false, paused: false, seed: 1, density: cfg.density, posts: 8, roofTint: cfg.roofTint, roofSat: cfg.roofSaturation, roofUv: cfg.roofUvJitter },
 	(() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; } })(),
 );
 const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { } };
@@ -112,7 +112,7 @@ function applyMood() {
 	u.vignette.value = mood.vignette + (settings.tilt ? 0.15 : 0);
 	u.tilt.value = settings.tilt ? 1 : 0;
 	city?.setMood(mood.windows);
-	city?.setRoofOptions({ tint: settings.roofTint, uv: settings.roofUv });
+	city?.setRoofOptions({ tint: settings.roofTint, uv: settings.roofUv, saturation: settings.roofSat });
 	document.body.dataset.mood = settings.mood;
 }
 
@@ -221,7 +221,7 @@ const hud = new Hud(document.getElementById('hud'), settings, {
 		if (key === 'debug') buildDebug();
 		if (key === 'density') { cfg.density = settings.density; rebuild(); }
 		if (key === 'seed' || key === 'posts') { makePosts(postsEl, settings.posts || 8, settings.seed); scheduleRebuild(); }
-		if (key === 'roofTint' || key === 'roofUv') city?.setRoofOptions({ tint: settings.roofTint, uv: settings.roofUv });
+		if (key === 'roofTint' || key === 'roofUv' || key === 'roofSat') city?.setRoofOptions({ tint: settings.roofTint, uv: settings.roofUv, saturation: settings.roofSat });
 	},
 });
 hud.set('assets', `${loadMs.toFixed(0)} ms`);
