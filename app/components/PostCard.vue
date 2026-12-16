@@ -154,7 +154,7 @@ const resolvedThumb = computed(() => props.thumbUrl || '');
     width: 100%;
 
     border-radius: 6px;
-    background: rgba(255, 255, 255, 1);
+    background: var(--card-bg-color, rgba(255, 255, 255, 1));
 
 	// layout
 	display: grid;

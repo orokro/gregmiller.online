@@ -94,7 +94,7 @@ import DynamicText3D from '~/components/Custom3D/DynamicText3D.vue';
 	margin: 2rem 0;
 
 	h3 {
-		color: var(--color-primary);
+		color: var(--text-heading-color, var(--color-primary));
 		font-family: "Alumni Sans", sans-serif;
 		font-size: 1.8rem;
 		margin-bottom: 0.5rem;

@@ -16,6 +16,7 @@ import { DebugTheme } from '../themes/DebugTheme';
 import { GlassTheme } from '../themes/GlassTheme';
 import { KoiPondTheme } from '../themes/KoiPondTheme';
 import { GardenTheme } from '../themes/GardenTheme';
+import { CityTheme } from '../themes/CityTheme';
 
 // our current theme
 const currentTheme = shallowRef(null);
@@ -51,6 +52,10 @@ function getThemeDefaults() {
 		tagBoxHoverColor: themeColors.value.primaryColor,
 		tagTextColor: themeColors.value.hoverColor,
 		tagTextHoverColor: themeColors.value.hoverColor,
+		spacer3dHeight: '100px',
+		linkTextColor: themeColors.value.primaryColor,
+		cardBgColor: 'rgba(255, 255, 255, 1)',
+		textHeadingColor: themeColors.value.primaryColor,
 	};
 }
 
@@ -84,6 +89,10 @@ const themeCSSVars = computed(() => {
 		--tag-box-hover-color: ${themeStyles.value.tagBoxHoverColor};
 		--tag-text-color: ${themeStyles.value.tagTextColor};
 		--tag-text-hover-color: ${themeStyles.value.tagTextHoverColor};
+		--spacer-3d-height: ${themeStyles.value.spacer3dHeight};
+		--link-text-color: ${themeStyles.value.linkTextColor};
+		--card-bg-color: ${themeStyles.value.cardBgColor};
+		--text-heading-color: ${themeStyles.value.textHeadingColor};
 	`;
 });
 
@@ -186,6 +195,7 @@ addTheme('Debug Theme', DebugTheme);
 addTheme('Glass Theme', GlassTheme);
 addTheme('Koi Pond Theme', KoiPondTheme);
 addTheme('Garden Theme', GardenTheme);
+addTheme('City Theme', CityTheme);
 
 
 // save our initial theme

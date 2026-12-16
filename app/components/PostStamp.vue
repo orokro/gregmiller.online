@@ -102,7 +102,7 @@ const displayTitle = computed(() => {
 	color: inherit;
 	padding-bottom: 5px;
 	border-radius: 4px;
-	background: white;
+	background: var(--card-bg-color, white);
 
     @media (min-width: 450px) {
         width: 150px;

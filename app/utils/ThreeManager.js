@@ -61,6 +61,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 
 // Simple UUID generator (Works everywhere, no crypto requirement)
@@ -692,6 +693,7 @@ export class ThreeManager {
 
 					const loader = new GLTFLoader();
 					loader.setDRACOLoader(this.dracoLoader);
+					loader.setMeshoptDecoder(MeshoptDecoder);		// slimmed models (gltf-transform meshopt)
 					loader.load(url, (gltf) => {
 						this.assets.set(url, gltf);
 						this.loadingPromises.delete(url);
@@ -1618,7 +1620,12 @@ export class ThreeManager {
 		if (theme && typeof theme.prepareView === 'function')
 			theme.prepareView(this, view);
 
-		this.renderer.render(this.scene, this.camera);
+		// themes with their own post-processing render the region themselves
+		// (into whatever target is bound, i.e. the canvas)
+		if (theme && typeof theme.renderRegion === 'function')
+			theme.renderRegion(this, view);
+		else
+			this.renderer.render(this.scene, this.camera);
 	}
 
 

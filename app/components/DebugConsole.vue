@@ -535,6 +535,67 @@ const commands = computed(() => {
 		log('Usage: render true|false  (parallax on/off)');
 	},
 
+	city: async (...args) => {
+		const manager = await getThree();
+		const theme = manager && manager.currentTheme;
+		if (!theme || theme.constructor.name !== 'CityTheme' || typeof theme.setOption !== 'function') {
+			log('The city command only works while the City Theme is active.');
+			return;
+		}
+
+		const usage = () => {
+			log('Usage: city                      (status)');
+			log('       city tilt [true|false]    (tilt-shift, toggles with no value)');
+			log('       city mood night|dusk|day');
+			log('       city traffic <0.3-4>      (cars per 1000px of road)');
+			log('       city roofs <0-1>          (roof colour saturation)');
+			log('       city rooftones true|false   city roofuv true|false');
+			log('       city pause [true|false]   city lanes [true|false]');
+		};
+
+		if (!args.length) {
+			log(typeof theme.describe === 'function' ? theme.describe() : 'City theme active.');
+			usage();
+			return;
+		}
+
+		const sub = String(args[0]).toLowerCase();
+		const val = args[1];
+		const s = theme.settings;
+		const toggle = (key, label) => {
+			const v = (val === true || val === false) ? val : !s[key];
+			theme.setOption(key, v);
+			log(`${label} ${v ? 'ON' : 'OFF'}.`);
+		};
+		const num = (key, label, lo, hi) => {
+			if (typeof val !== 'number' || !isFinite(val)) {
+				log(`${label} is ${s[key]}. Give a number between ${lo} and ${hi}.`);
+				return;
+			}
+			const v = Math.min(hi, Math.max(lo, val));
+			theme.setOption(key, v);
+			log(`${label} set to ${v}.`);
+		};
+
+		switch (sub) {
+			case 'tilt': toggle('tilt', 'Tilt-shift'); break;
+			case 'pause': toggle('paused', 'Traffic pause'); break;
+			case 'lanes': toggle('lanes', 'Lane overlay'); break;
+			case 'rooftones': toggle('roofTint', 'Roof tones'); break;
+			case 'roofuv': toggle('roofUv', 'Roof UV variety'); break;
+			case 'traffic': num('density', 'Traffic density', 0.3, 4); break;
+			case 'roofs': num('roofSat', 'Roof colour', 0, 1); break;
+			case 'mood':
+				if (!['night', 'dusk', 'day'].includes(String(val))) { log(`Mood is ${s.mood}. Use night, dusk or day.`); break; }
+				theme.setOption('mood', String(val));
+				log(`Mood set to ${val}.`);
+				break;
+			default:
+				log(`Unknown city option "${sub}".`);
+				usage();
+		}
+	},
+
 	cls: () => {
 		clearLog();
 	},

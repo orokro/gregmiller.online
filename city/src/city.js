@@ -181,8 +181,9 @@ function asphaltTexture() {
  * @param {THREE.Object3D|null} lampScene - street_light.glb scene
  * @param {Object} cfg
  * @param {number} seed
+ * @param {THREE.Object3D|null} [signalScene] - signal.glb scene
  */
-export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
+export function buildCity(layout, net, kit, lampScene, cfg, seed = 1, signalScene = null) {
 
 	const group = new THREE.Group();
 	const S = cfg.kitScale;
@@ -535,7 +536,8 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 
 	// ---------------------------------------------------------------- signals
 
-	// one per approach, on the curb to the right of the stop line
+	// one per approach: a mast-arm signal on the curb to the right of the stop line, its arm
+	// reaching over the lane; the glow (red/green) sits on its head
 	const signals = [];
 	for (const lane of net.lanes) {
 		if (!lane.to) continue;
@@ -544,8 +546,10 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 			lane,
 			x: lane.bx + rx * (lane.w / 2 + 6) - lane.dx * 2,
 			y: lane.by + ry * (lane.w / 2 + 6) - lane.dy * 2,
+			dx: -rx, dy: -ry,						// towards the lane
 		});
 	}
+	placeSignals(group, signalScene, signals, cfg);
 
 	return {
 		group,
@@ -676,4 +680,64 @@ function buildStores(group, piece, mats, stores) {
 		group.add(im);
 	});
 	return out;
+}
+
+
+/**
+ * Traffic signals: bakes the model once, measures where its arm/head is, then instances
+ * it at every approach, rotated so the arm reaches over the lane. Sets each signal's
+ * glow position (gx, gy, gz) at the head; without a model the glow sits on the curb.
+ */
+function placeSignals(group, scene, signals, cfg) {
+
+	const k = cfg.k || 1;
+	for (const sg of signals) { sg.gx = sg.x; sg.gy = sg.y; sg.gz = 20 * k; }
+	if (!scene || !signals.length) return;
+
+	scene.updateMatrixWorld(true);
+	const pieces = [];
+	let head = null;
+	scene.traverse((o) => {
+		if (!o.isMesh) return;
+		const g = toFloatGeometry(o.geometry).applyMatrix4(o.matrixWorld);
+		g.computeBoundingBox();
+		pieces.push({ geom: g, mat: o.material });
+	});
+	// the head: the highest piece's centre (the lenses / housing hang off the arm)
+	const lens = scene.getObjectByName('StopLight003') || scene.getObjectByName('StopLight.003') || scene.getObjectByName('StopLight001');
+	if (lens) {
+		const box = new THREE.Box3().setFromObject(lens);
+		head = box.getCenter(new THREE.Vector3());
+	} else {
+		const box = new THREE.Box3();
+		for (const p of pieces) box.union(p.geom.boundingBox);
+		head = new THREE.Vector3(box.max.x * 0.85, box.max.y * 0.75, box.max.z * 0.85);
+	}
+
+	// model: Y up, arm somewhere in XZ  ->  world: Z up, arm towards the lane
+	const ls = 8 * k;							// px per model unit (~40px tall pole)
+	const toWorld = new THREE.Matrix4().makeRotationX(Math.PI / 2);	// (x,y,z) -> (x,-z,y)
+	const armW = new THREE.Vector3(head.x, 0, head.z).applyMatrix4(toWorld);
+	const armAngle = Math.atan2(armW.y, armW.x);
+	const reach = Math.hypot(head.x, head.z) * ls;
+
+	const ims = pieces.map(p => {
+		const im = new THREE.InstancedMesh(p.geom, p.mat, signals.length);
+		im.castShadow = true;
+		im.receiveShadow = false;
+		group.add(im);
+		return im;
+	});
+	const m = new THREE.Matrix4(), rz = new THREE.Matrix4(), sc = new THREE.Matrix4().makeScale(ls, ls, ls);
+	signals.forEach((sg, i) => {
+		// direction to the lane in world coords (y flipped)
+		const ang = Math.atan2(-sg.dy, sg.dx);
+		rz.makeRotationZ(ang - armAngle);
+		m.makeTranslation(sg.x, -sg.y, 0).multiply(rz).multiply(sc).multiply(toWorld);
+		for (const im of ims) im.setMatrixAt(i, m);
+		sg.gx = sg.x + sg.dx * reach;
+		sg.gy = sg.y + sg.dy * reach;
+		sg.gz = head.y * ls;
+	});
+	ims.forEach(im => im.computeBoundingSphere());
 }

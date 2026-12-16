@@ -123,10 +123,11 @@ loader.setMeshoptDecoder(MeshoptDecoder);
 const load = url => new Promise((res, rej) => loader.load(url, g => res(g.scene), undefined, rej));
 
 const t0 = performance.now();
-const [carsScene, kitScene, lampScene] = await Promise.all([
+const [carsScene, kitScene, lampScene, signalScene] = await Promise.all([
 	load('./models/cars.glb'),
 	load('./models/kit.glb'),
 	load('./models/street_light.glb').catch(() => null),
+	load('./models/signal.glb').catch(() => null),
 ]);
 const loadMs = performance.now() - t0;
 
@@ -173,7 +174,7 @@ function rebuild() {
 	});
 	traffic = new Traffic(net, prints, { seed: settings.seed, cfg: layout.cfg });
 	traffic.populate();
-	city = buildCity(layout, net, kit, lampScene, layout.cfg, settings.seed);
+	city = buildCity(layout, net, kit, lampScene, layout.cfg, settings.seed, signalScene);
 	scene.add(city.group);
 	applyMood();
 	buildDebug();
@@ -307,9 +308,9 @@ function frame(now) {
 		const lane = sg.lane;
 		const front = lane.cars[lane.cars.length - 1];
 		const waiting = front && front.next && !front.granted && lane.len - front.s < cfg.requestDist;
-		const ss = 11 * k;
-		if (waiting) glow.add(sg.x, -sg.y, 20 * k, ss, ss, 1, 0, 3.0 * sigK, 0.15 * sigK, 0.1 * sigK);
-		else glow.add(sg.x, -sg.y, 20 * k, ss, ss, 1, 0, 0.15 * sigK, 2.4 * sigK, 0.8 * sigK);
+		const ss = 9 * k;
+		if (waiting) glow.add(sg.gx, -sg.gy, sg.gz, ss, ss, 1, 0, 3.0 * sigK, 0.15 * sigK, 0.1 * sigK);
+		else glow.add(sg.gx, -sg.gy, sg.gz, ss, ss, 1, 0, 0.15 * sigK, 2.4 * sigK, 0.8 * sigK);
 	}
 	glow.end();
 

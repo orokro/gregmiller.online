@@ -133,7 +133,7 @@ function close() {
 			font-size: 26px;
 			font-weight: 400;
 			text-shadow: 0.5px 0 0 currentColor, -0.5px 0 0 currentColor;
-			color: var(--color-primary);
+			color: var(--link-text-color, var(--color-primary));
 			letter-spacing: 1px;
 			white-space: nowrap;
 
