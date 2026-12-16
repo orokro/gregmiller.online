@@ -9,6 +9,15 @@
 
 import * as THREE from 'three';
 import { toFloatGeometry } from './geom.js';
+import { GLOW_CONE } from './glow.js';
+
+// headlight colours: warm halogen (most), plain white, cool LED/xenon, yellowed old ones
+const HEADLIGHTS = [
+	[1.0, 0.86, 0.62], [1.0, 0.84, 0.58], [1.0, 0.9, 0.7], [1.0, 0.86, 0.62],
+	[0.95, 0.95, 0.92], [0.92, 0.95, 1.0],
+	[0.8, 0.9, 1.1], [0.78, 0.88, 1.12],
+	[1.0, 0.78, 0.42],
+];
 
 export class CarRenderer {
 
@@ -128,13 +137,17 @@ export class CarRenderer {
 			if (lights > 0.01) {
 				const fl = car.len * 0.5, sw = car.wid * 0.32;
 				const sx = -hy, sy = hx;			// sideways (perpendicular to heading)
-				const hl = 2.2 * lights, tl = (car.braking ? 3.0 : 1.1) * Math.max(lights, 0.25);
+				const tint = HEADLIGHTS[car.id % HEADLIGHTS.length];
+				const pw = 0.85 + ((car.id * 2654435761) >>> 0) % 1000 / 1000 * 0.35;	// per-car strength
+				const hl = 2.2 * lights * pw, tl = (car.braking ? 3.0 : 1.1) * Math.max(lights, 0.25);
 				const z = 6 * k, hs = 8 * k, ts = 7 * k;
 				// headlights
-				glow.add(wx + hx * fl + sx * sw, wy + hy * fl + sy * sw, z, hs, hs, 1, 0, 1.0 * hl, 0.9 * hl, 0.7 * hl);
-				glow.add(wx + hx * fl - sx * sw, wy + hy * fl - sy * sw, z, hs, hs, 1, 0, 1.0 * hl, 0.9 * hl, 0.7 * hl);
-				// beam on the road
-				glow.add(wx + hx * (fl + 30 * k), wy + hy * (fl + 30 * k), 1, 62 * k, 34 * k, hx, hy, 0.30 * lights, 0.27 * lights, 0.2 * lights);
+				glow.add(wx + hx * fl + sx * sw, wy + hy * fl + sy * sw, z, hs, hs, 1, 0, tint[0] * hl, tint[1] * hl, tint[2] * hl);
+				glow.add(wx + hx * fl - sx * sw, wy + hy * fl - sy * sw, z, hs, hs, 1, 0, tint[0] * hl, tint[1] * hl, tint[2] * hl);
+				// beam on the road: a cone from the nose, widening and fading
+				const bl = 104 * k, bw = 74 * k, bi = 0.42 * lights * pw;
+				glow.add(wx + hx * (fl - 4 * k + bl / 2), wy + hy * (fl - 4 * k + bl / 2), 1, bl, bw, hx, hy,
+					tint[0] * bi, tint[1] * bi, tint[2] * bi, GLOW_CONE);
 				// tail lights
 				glow.add(wx - hx * fl + sx * sw, wy - hy * fl + sy * sw, z, ts, ts, 1, 0, 1.6 * tl, 0.08 * tl, 0.05 * tl);
 				glow.add(wx - hx * fl - sx * sw, wy - hy * fl - sy * sw, z, ts, ts, 1, 0, 1.6 * tl, 0.08 * tl, 0.05 * tl);

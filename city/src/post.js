@@ -46,7 +46,10 @@ const DOWN = /* glsl */`
 	}
 
 	vec3 tap(vec2 uv, out float w) {
-		vec3 c = bright(texture2D(tSrc, uv).rgb);
+		vec3 c = texture2D(tSrc, uv).rgb;
+		// one NaN/inf pixel would otherwise be smeared into a big dark blob by the chain
+		if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
+		c = bright(c);
 		// Karis average on the first (bright-pass) level only
 		w = threshold >= 0.0 ? 1.0 / (1.0 + max(max(c.r, c.g), c.b)) : 1.0;
 		return c * w;

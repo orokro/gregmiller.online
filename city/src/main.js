@@ -244,6 +244,16 @@ document.body.classList.add('ready');
 // ------------------------------------------------------------------ frame loop
 
 const tmp = new THREE.Vector3();
+
+/**
+ * Old-bulb flicker: mostly steady with a faint buzz, now and then a stutter of dips.
+ */
+function lampFlicker(t) {
+	const burst = Math.sin(t * 0.7) * Math.sin(t * 1.13 + 1.7);		// slow: when it misbehaves
+	if (burst < 0.55) return 0.94 + 0.06 * Math.sin(t * 47);
+	const n = Math.sin(t * 23.0) * Math.sin(t * 37.0 + 0.5);
+	return n > 0.15 ? 0.25 + 0.2 * n : 0.9;
+}
 let last = performance.now(), fpsT = 0, fpsN = 0;
 
 function frame(now) {
@@ -283,9 +293,12 @@ function frame(now) {
 		const yA = rect.y - 200, yB = rect.y + rect.h + 200;
 		for (const l of city.lamps) {
 			if (l.y < yA || l.y > yB || l.headX === undefined) continue;
-			const i = mood.lights;
-			glow.add(l.headX + l.fx * 16 * k, -(l.headY + l.fy * 16 * k), 0.6, 110 * k, 110 * k, 1, 0, 0.16 * i, 0.11 * i, 0.06 * i);
-			glow.add(l.headX, -l.headY, l.headZ, 11 * k, 11 * k, 1, 0, 3.2 * i, 2.4 * i, 1.4 * i);
+			// each bulb has its own colour and strength; a few old ones flicker
+			let i = mood.lights * l.int;
+			if (l.flicker >= 0) i *= lampFlicker(now / 1000 + l.flicker);
+			const c = l.col;
+			glow.add(l.headX + l.fx * 16 * k, -(l.headY + l.fy * 16 * k), 0.6, 110 * k, 110 * k, 1, 0, 0.17 * i * c[0], 0.17 * i * c[1], 0.17 * i * c[2]);
+			glow.add(l.headX, -l.headY, l.headZ, 11 * k, 11 * k, 1, 0, 3.3 * i * c[0], 3.3 * i * c[1], 3.3 * i * c[2]);
 		}
 	}
 	const sigK = 0.35 + mood.lights * 0.9;

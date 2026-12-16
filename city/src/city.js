@@ -214,7 +214,7 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 		storeLit.push(lit);
 	}
 	const facades = [1, 2, 3, 4].map(i => kit.materials[`Facade_0${i}`]).filter(Boolean);
-	const emissiveMats = [...winLit.map(m => ({ m, k: 2.2 })), ...storeLit.map(m => ({ m, k: 1.6 }))];
+	const emissiveMats = winLit.map(m => ({ m, k: 2.2 }));
 
 	// ---------------------------------------------------------------- ground
 
@@ -289,6 +289,7 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 
 	const units = [];
 	const endWalks = [];		// sidewalk strips at the ends of side columns
+	const stores = [];			// shop fronts (own batch: mirror + hue shift per building)
 	const roofs = [];			// roof instances (own batch: per-building tint + UV)
 	const fills = [];
 
@@ -327,7 +328,12 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 		const wi = Math.floor(rand() * winLit.length);
 		bat.addPieces(windows, M, null, lit ? winLit[wi] : winDark[wi]);
 		bat.addPieces(decor, M);
-		bat.addPieces(store, M, null, pick(storeLit));
+		stores.push({
+			M,
+			mat: Math.floor(rand() * storeLit.length),
+			flip: rand() < 0.5 ? 1 : 0,
+			hue: rand() < 0.45 ? 0 : (rand() * 2 - 1) * Math.PI,
+		});
 		bat.addPieces(kit.pieces(pick(CORNICES)), M, pick(TINTS));
 		if (rand() < 0.6) bat.addPieces(kit.pieces(pick(AWNINGS)), M);
 		if (rand() < 0.3) bat.addPieces(kit.pieces(pick(FIRE)), M);
@@ -414,6 +420,7 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 
 	const drawCalls = bat.build(group);
 	const roofCtl = buildRoofs(group, base.find(pc => pc.mat.name === 'Roof'), roofs, cfg);
+	for (const m of buildStores(group, store[0], storeLit, stores)) emissiveMats.push({ m, k: 1.6 });
 
 	if (fills.length) {
 		const roofMat = new THREE.MeshStandardMaterial({ color: 0x55504a, roughness: 0.95 });
@@ -480,6 +487,23 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1) {
 			y: w.faces === 'up' ? w.y0 + curbIn : w.y1 - curbIn,
 			fx: 0, fy: w.faces === 'up' ? -1 : 1,
 		});
+	}
+
+	// every lamp is a slightly different bulb: warmth, strength, and a few old flickering ones
+	const lr = rng(seed * 7919 + 3);
+	const BULBS = [
+		[1.0, 0.6, 0.26], [1.0, 0.66, 0.32],		// sodium-ish
+		[1.0, 0.76, 0.46], [1.0, 0.8, 0.52],		// warm white
+		[1.0, 0.88, 0.7],							// neutral
+		[0.84, 0.92, 1.0],							// newer LED
+	];
+	const BULB_W = [0.16, 0.16, 0.22, 0.2, 0.16, 0.1];
+	for (const l of lamps) {
+		let r = lr(), i = 0;
+		while (i < BULBS.length - 1 && (r -= BULB_W[i]) > 0) i++;
+		l.col = BULBS[i];
+		l.int = 0.65 + lr() * 0.55;
+		l.flicker = lr() < 0.05 ? lr() * 100 : -1;		// phase, or -1 for a steady bulb
 	}
 
 	if (lampScene && lamps.length) {
@@ -598,4 +622,58 @@ function buildRoofs(group, piece, roofs, cfg) {
 			if (uvOn !== undefined) uRoofUv.value = uvOn ? 1 : 0;
 		},
 	};
+}
+
+
+/**
+ * Shop fronts: the kit only has 5, so each building's is randomly mirrored and/or
+ * hue-shifted (both the lit colour and the base colour) to stretch the variety.
+ */
+function buildStores(group, piece, mats, stores) {
+
+	const out = [];
+	if (!piece || !stores.length) return out;
+
+	mats.forEach((base, mi) => {
+		const list = stores.filter(st => st.mat === mi);
+		if (!list.length) return;
+
+		const mat = base.clone();
+		mat.onBeforeCompile = (shader) => {
+			shader.vertexShader = shader.vertexShader
+				.replace('#include <common>', '#include <common>\nattribute vec2 aStore;\nvarying float vStoreHue;')
+				.replace('#include <uv_vertex>', `#include <uv_vertex>
+					vStoreHue = aStore.y;
+					#ifdef USE_MAP
+						vMapUv.x = mix(vMapUv.x, 1.0 - vMapUv.x, aStore.x);
+					#endif
+					#ifdef USE_EMISSIVEMAP
+						vEmissiveMapUv.x = mix(vEmissiveMapUv.x, 1.0 - vEmissiveMapUv.x, aStore.x);
+					#endif`);
+			shader.fragmentShader = shader.fragmentShader
+				.replace('#include <common>', `#include <common>
+					varying float vStoreHue;
+					vec3 hueRotate(vec3 c, float a) {
+						const vec3 k = vec3(0.57735);
+						float ca = cos(a);
+						return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
+					}`)
+				.replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb = max(hueRotate(diffuseColor.rgb, vStoreHue), 0.0);')
+				.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance = max(hueRotate(totalEmissiveRadiance, vStoreHue), 0.0);');
+		};
+		mat.customProgramCacheKey = () => 'city-store';
+		out.push(mat);
+
+		const geom = piece.geom.clone();
+		const attr = new Float32Array(list.length * 2);
+		list.forEach((st, i) => { attr[i * 2] = st.flip; attr[i * 2 + 1] = st.hue; });
+		geom.setAttribute('aStore', new THREE.InstancedBufferAttribute(attr, 2));
+
+		const im = new THREE.InstancedMesh(geom, mat, list.length);
+		list.forEach((st, i) => im.setMatrixAt(i, st.M));
+		im.castShadow = im.receiveShadow = true;
+		im.computeBoundingSphere();
+		group.add(im);
+	});
+	return out;
 }

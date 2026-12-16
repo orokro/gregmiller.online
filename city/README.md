@@ -92,6 +92,9 @@ used; signals are glow sprites.
   optional tilt-shift (off by default; doesn't sell the miniature look from straight above).
   See src/post.js.
 - Night/dusk/day moods: src/main.js `MOODS`.
+- Variety: every street lamp has its own bulb colour/strength (a few old ones flicker),
+  every car its own headlight colour, headlights are cones on the road, and shop fronts are
+  randomly mirrored / hue-shifted per building.
 
 ## Tuning
 
