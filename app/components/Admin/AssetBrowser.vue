@@ -5,16 +5,39 @@
 	Admin component for browsing and selecting assets
 
 	Uses VueFinder to provide a full-featured file browser interface, with a custom context menu item for moving files to a new location.
+
+	Safe to mount more than once:
+	- each copy gets its own VueFinder id (VueFinder keeps a global registry by id,
+	  so two finders with the same id overwrite each other and unmounting one breaks the other)
+	- each copy browses its own folder, like two Explorer windows
+	- when one copy changes files (upload, delete, rename, move, ...) the others reload
 -->
 <script setup>
 
 // imports
 import { RemoteDriver, contextMenuItems } from 'vuefinder';
-import { onMounted, onBeforeUnmount } from 'vue';
+import { ref, watch, onMounted, onBeforeUnmount, useId } from 'vue';
 
 // components
 import PanelTitleBar from './PanelTitleBar.vue';
 import AssetDestinationPickerModal from './AssetDestinationPickerModal.vue';
+
+// shared admin state
+import { useAdminStore } from '~/composables/useAdminStore';
+
+const assets = useAdminStore().assets;
+
+// unique id for this browser's VueFinder instance
+const finderId = `gm_asset_manager_${useId()}`;
+
+// folder this browser is showing (starts where the user last was)
+const currentPath = ref(assets.getLastPath());
+
+// folder the finder opens in when it (re)mounts
+const startPath = ref(currentPath.value);
+
+// bumping this remounts the finder (used to reload after another browser changed files)
+const finderKey = ref(0);
 
 // custom move modal implementation vars
 const moveModalOpen = ref(false);
@@ -43,6 +66,20 @@ const driver = new RemoteDriver({
 	},
 });
 
+// tell the other asset browsers whenever this one changes files
+for (const method of [ 'delete', 'rename', 'copy', 'move', 'archive', 'unarchive', 'createFile', 'createFolder', 'save' ]) {
+
+	if (typeof driver[method] !== 'function')
+		continue;
+
+	const original = driver[method].bind(driver);
+	driver[method] = async (...args) => {
+		const result = await original(...args);
+		assets.notifyChanged(finderId);
+		return result;
+	};
+}
+
 // define a custom context menu item for "Move to…"
 const myContextMenuItems = [
 	...contextMenuItems,
@@ -64,15 +101,32 @@ const myContextMenuItems = [
 
 
 /**
- * Refresh the asset list
+ * Track the folder this browser is in
+ *
+ * @param {string} path - vuefinder path
+ */
+function onPathChange(path) {
+	if (!path)
+		return;
+	currentPath.value = path;
+	assets.setLastPath(path);
+}
+
+
+/**
+ * Reload this browser (stays in the same folder)
  */
 function refreshAssets() {
-
-	if (vfInstance) {
-		vfInstance.adapter.invalidateListQuery(vfInstance.fs.path.get().path);
-		vfInstance.adapter.open(vfInstance.fs.path.get().path);
-	}
+	startPath.value = currentPath.value;
+	finderKey.value++;
 }
+
+
+// another browser changed files -> reload this one
+watch(assets.revision, () => {
+	if (assets.lastChangedBy.value !== finderId)
+		refreshAssets();
+});
 
 
 /**
@@ -89,15 +143,18 @@ async function onMovePicked(destination) {
 		await $fetch('/api/admin/vuefinder/move', {
 			method: 'POST',
 			body: {
-				path: vfInstance?.fs?.path?.get()?.path || 'local://',
+				path: vfInstance?.fs?.path?.get()?.path || currentPath.value || 'local://',
 				sources: itemsToMove.value.map(i => i.path),
 				destination: destination,
 			}
 		});
 
-		refreshAssets();
 		moveModalOpen.value = false;
 		itemsToMove.value = [];
+
+		// reload every asset browser, this one included
+		assets.notifyChanged();
+
 	} catch (err) {
 		console.error('Failed to move files:', err);
 		alert('Failed to move files: ' + (err.data?.statusMessage || err.message));
@@ -173,13 +230,16 @@ defineExpose({
 
 		<!-- use our vue-finder library to provide a full-featured file browser interface -->
 		<vue-finder
-			id="gm_asset_manager"
+			:key="finderKey"
+			:id="finderId"
 			:driver="driver"
 			:context-menu-items="myContextMenuItems"
-			@ready="vfInstance = $event"
+			@path-change="onPathChange"
+			@upload-complete="assets.notifyChanged(finderId)"
+			@delete-complete="assets.notifyChanged(finderId)"
 			:config="{
-				initialPath: 'local://',
-				persist: true,
+				initialPath: startPath,
+				persist: false,
 				showMenuBar: false,
 				maxFileSize: '100mb',
 			}"

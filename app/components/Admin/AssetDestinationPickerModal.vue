@@ -88,6 +88,9 @@ function onSelectionChanged(items) {
 </script>
 <template>
 
+	<!-- teleported so window managers / transformed parents can't clip or offset it -->
+	<Teleport to="body">
+
 	<div v-if="show" class="modal-backdrop" @mousedown="onBackdrop">
 
 		<!-- main modal wrapper -->
@@ -159,6 +162,7 @@ function onSelectionChanged(items) {
 		</div>
 
 	</div>
+	</Teleport>
 
 </template>
 <style scoped lang="scss">

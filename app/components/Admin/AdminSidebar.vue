@@ -7,50 +7,30 @@
 <script setup>
 
 // vue
-import { ref, computed } from 'vue';
+import { computed, onBeforeUnmount } from 'vue';
 
 // components
 import PanelTitleBar from './PanelTitleBar.vue';
 
+// shared admin state (so multiple post lists stay in sync)
+import { useAdminStore } from '~/composables/useAdminStore';
 
-// props
-const props = defineProps({
-
-	// current list of posts
-	posts: {
-		type: Array,
-		required: true,
-	},
-
-	// current search query
-	search: {
-		type: String,
-		default: '',
-	},
-});
-
-
-// provide emits
-const emit = defineEmits(['newPostLoading', 'postChanged', 'refreshPosts', 'createDraft', 'update:search']);
-
-
-// refs
-const selectedId = ref('');
+const { list: posts, search, selectedId, refreshPosts, selectPost, createDraft } = useAdminStore().posts;
 
 
 // vars
 let refreshPostsTimer = null;
 
 
-// get filtered posts from parent component
+// filter the shared post list by the shared search query
 const filteredPosts = computed(() => {
 
-	const q = (props.search || '').trim().toLowerCase();
+	const q = (search.value || '').trim().toLowerCase();
 
 	if (!q)
-		return props.posts;
+		return posts.value;
 
-	return props.posts.filter(p => {
+	return posts.value.filter(p => {
 		return String(p.title || '').toLowerCase().includes(q) || String(p.slug || '').toLowerCase().includes(q);
 	});
 });
@@ -72,70 +52,25 @@ function formatDate(d) {
 
 
 /**
- * Select a post by ID
- *
- * @param id - post ID to select
- */
-async function selectPost(id) {
-
-	if (!id)
-		return;
-
-	// notify parent we're loading a new post
-	emit('newPostLoading');
-
-	// set our new local selected idea
-	selectedId.value = id;
-
-	try {
-		const p = await $fetch(`/api/admin/posts/${id}`, { credentials: 'include' });
-
-		const postData = {
-			post: p,
-		};
-		emit('postChanged', postData);
-
-	} catch (e) {
-		// post.value = null;
-		// draft.value = null;
-		// err.value = 'Failed to load selected post (check server console / API response)';
-
-	} finally {
-		// nothing yet
-	}
-}
-
-
-/**
  * Debounced refresh posts list
  */
 function refreshPostsDebounced(e) {
 
-	const val = e.target.value;
-	emit('update:search', val);
+	search.value = e.target.value;
 
 	if (refreshPostsTimer)
 		clearTimeout(refreshPostsTimer);
 
 	refreshPostsTimer = setTimeout(() => {
-		emit('refreshPosts', val);
+		refreshPosts();
 	}, 200);
 }
 
 
-/**
- * Handle create draft button click
- */
-function createDraft() {
-	emit('createDraft');
-}
-
-
-// expose functions to parent (for auto-select by slug)
-defineExpose({
-	selectPost,
+onBeforeUnmount(() => {
+	if (refreshPostsTimer)
+		clearTimeout(refreshPostsTimer);
 });
-
 
 </script>
 <template>
@@ -161,7 +96,6 @@ defineExpose({
 			<div
 				v-for="p in filteredPosts"
 				:key="p._id"
-				type="button"
 				class="list-item post-row"
 				:class="{ active: p._id === selectedId }"
 				@click="selectPost(p._id)"

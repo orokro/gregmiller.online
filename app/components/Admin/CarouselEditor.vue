@@ -14,55 +14,16 @@ import { ref, onMounted } from 'vue';
 // components
 import PanelTitleBar from './PanelTitleBar.vue';
 
-// slides state
-const slides = ref([]);
-const loading = ref(false);
-const saving = ref(false);
-const err = ref('');
-const ok = ref('');
+// shared admin state (so multiple carousel editors edit the same slide list)
+import { useAdminStore } from '~/composables/useAdminStore';
 
-// drag-and-drop sorting state
+const {
+	slides, loading, saving, dirty, err, ok,
+	fetchSlides, save: saveSlides, addSlide, removeSlide: removeSlideAt, moveSlide,
+} = useAdminStore().carousel;
+
+// drag-and-drop sorting state (local: which row *this* panel is dragging)
 const dragIndex = ref(null);
-
-
-/**
- * Fetch all slides from the server
- */
-async function fetchSlides() {
-	loading.value = true;
-	err.value = '';
-	try {
-		const res = await $fetch('/api/admin/carousel', { credentials: 'include' });
-		slides.value = Array.isArray(res) ? res : [];
-	} catch (e) {
-		err.value = 'Failed to load slides';
-	} finally {
-		loading.value = false;
-	}
-}
-
-
-/**
- * Save all slides to the server
- */
-async function saveSlides() {
-	saving.value = true;
-	err.value = '';
-	ok.value = '';
-	try {
-		const res = await $fetch('/api/admin/carousel', {
-			method: 'POST',
-			body: { slides: slides.value },
-			credentials: 'include',
-		});
-		slides.value = Array.isArray(res) ? res : [];
-		ok.value = 'Carousel saved';
-	} catch (e) {
-		err.value = 'Failed to save carousel';
-	} finally {
-		saving.value = false;
-	}
-}
 
 
 /**
@@ -75,11 +36,7 @@ function onDropAsset(e) {
 	if (assetUrl) {
 		e.preventDefault();
 		// Add a new slide to the end of the list
-		slides.value.push({
-			imageUrl: assetUrl,
-			link: '',
-			duration: 2000,
-		});
+		addSlide(assetUrl);
 	}
 }
 
@@ -91,7 +48,7 @@ function onDropAsset(e) {
  */
 function removeSlide(index) {
 	if (confirm('Remove this slide?')) {
-		slides.value.splice(index, 1);
+		removeSlideAt(index);
 	}
 }
 
@@ -99,25 +56,32 @@ function removeSlide(index) {
 /**
  * Handle internal drag start for reordering
  *
+ * @param {DragEvent} e - drag event
  * @param {number} index - index of the item being dragged
  */
-function onDragStart(index) {
+function onDragStart(e, index) {
 	dragIndex.value = index;
+
+	// some browsers won't start a drag without data
+	try {
+		e.dataTransfer.setData('application/x-gm-slide', String(index));
+		e.dataTransfer.effectAllowed = 'move';
+	} catch { }
 }
 
 
 /**
  * Handle internal drag over for reordering
  *
+ * @param {DragEvent} e - drag event
  * @param {number} index - index of the item being dragged over
  */
 function onDragOver(e, index) {
 	if (dragIndex.value === null || dragIndex.value === index) return;
 	e.preventDefault();
-	
-	// Reorder the slides array
-	const item = slides.value.splice(dragIndex.value, 1)[0];
-	slides.value.splice(index, 0, item);
+
+	// Reorder the (shared) slides array
+	moveSlide(dragIndex.value, index);
 	dragIndex.value = index;
 }
 
@@ -129,6 +93,7 @@ function onDragEnd() {
 	dragIndex.value = null;
 }
 
+// loads once; other carousel panels reuse the same (possibly edited) list
 onMounted(() => {
 	fetchSlides();
 });
@@ -160,7 +125,7 @@ onMounted(() => {
 					class="slide-row"
 					:class="{ dragging: dragIndex === index }"
 					draggable="true"
-					@dragstart="onDragStart(index)"
+					@dragstart="onDragStart($event, index)"
 					@dragover="onDragOver($event, index)"
 					@dragend="onDragEnd"
 				>
@@ -204,6 +169,7 @@ onMounted(() => {
 		</div>
 
 		<div class="editor-footer">
+			<span v-if="dirty" class="dirty">● Unsaved changes</span>
 			<button class="btn primary" @click="saveSlides" :disabled="saving">
 				{{ saving ? 'Saving...' : 'Save Carousel' }}
 			</button>
@@ -333,6 +299,13 @@ $text: #101828;
 		border-top: 1px solid $border;
 		display: flex;
 		justify-content: flex-end;
+		align-items: center;
+		gap: 12px;
+
+		.dirty {
+			font-size: 13px;
+			color: rgba($text, 0.7);
+		}
 	}
 }
 

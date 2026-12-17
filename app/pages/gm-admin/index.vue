@@ -7,15 +7,16 @@
 <script setup>
 
 // vue
-import { ref, onMounted, nextTick, computed } from 'vue';
+import { onMounted } from 'vue';
 
 // components
 import AdminSidebar from '../../components/Admin/AdminSidebar.vue';
 import AssetBrowser from '../../components/Admin/AssetBrowser.vue';
 import PostEditor from '../../components/Admin/PostEditor.vue';
-import PanelTitleBar from '../../components/Admin/PanelTitleBar.vue';
+import PostSettings from '../../components/Admin/PostSettings.vue';
 import CarouselEditor from '../../components/Admin/CarouselEditor.vue';
 import { useAdminTab } from '~/composables/useAdmin';
+import { useAdminStore } from '~/composables/useAdminStore';
 
 
 // Page metadata
@@ -28,128 +29,22 @@ definePageMeta({
 // active tab state
 const activeTab = useAdminTab();
 
-// our total list of posts from the server
-const posts = ref([]);
-
-// current search query
-const currentSearch = ref('');
-
-// current selected post data
-const post = ref(null);
-
-// our asset browser / post-editor components refs
-const assetBrowserRef = ref(null);
-const postEditorRef = ref(null);
-const adminSidebarRef = ref(null);
+// shared admin state (posts, carousel, assets) - the panels read it directly
+const { posts } = useAdminStore();
 
 const route = useRoute();
 
 
 /**
- * Refresh the list of posts from the server
- *
- * @param {string} q - search query
- */
-async function refreshPosts(q = null) {
-
-	if (q !== null) {
-		currentSearch.value = q;
-	}
-
-	try {
-		const res = await $fetch('/api/admin/posts', {
-			params: { q: currentSearch.value },
-			credentials: 'include',
-		});
-		posts.value = Array.isArray(res) ? res : [];
-
-	} catch (e) {
-		// failed to load posts
-	}
-}
-
-
-/**
- * Handle when our side bar notifies us of a new post loading
- */
-function onNewPostLoading() {
-
-	post.value = null;
-}
-
-
-/**
- * Handle when our side bar notifies us of a post change
- *
- * @param {Object} data - post data from child component
- */
-function onPostChanged(data) {
-
-	// update our refs
-	post.value = data.post;
-}
-
-
-/**
- * Handle when our side bar notifies us to create a new draft
- */
-async function onCreateDraft() {
-
-	try {
-		const created = await $fetch('/api/admin/posts', {
-			method: 'POST',
-			body: { title: 'Untitled' },
-			credentials: 'include',
-		});
-
-		// clear search to ensure the new post is visible
-		await refreshPosts('');
-		post.value = created;
-
-	} catch (e) {
-		console.error('Failed to create draft', e);
-	}
-}
-
-
-/**
- * When the component mounts, load initial data
+ * When the page mounts, load the post list (and auto-select ?slug=...)
  */
 onMounted(async () => {
 
-	await Promise.all([
-		refreshPosts(),
-		assetBrowserRef.value?.refreshAssets(),
-	]);
+	await posts.refreshPosts();
 
-	// Auto-select post by slug if provided in query
 	const slug = route.query.slug;
-	if (slug) {
-		let found = posts.value.find(p => p.slug === slug);
-		
-		// If not found in the initial list, search for it specifically
-		if (!found) {
-			try {
-				const searchRes = await $fetch('/api/admin/posts', {
-					params: { slug: slug, limit: 1 },
-					credentials: 'include',
-				});
-				if (searchRes && searchRes.length) {
-					// Add it to the list so it appears in the sidebar
-					posts.value.unshift(searchRes[0]);
-					found = searchRes[0];
-				}
-			} catch (e) {
-				console.error('Failed to search for slug', e);
-			}
-		}
-
-		if (found && adminSidebarRef.value) {
-			// Give the DOM/Sidebar a moment to react to the new posts.value
-			await nextTick();
-			adminSidebarRef.value.selectPost(found._id);
-		}
-	}
+	if (slug)
+		await posts.selectBySlug(String(slug));
 });
 
 </script>
@@ -158,44 +53,15 @@ onMounted(async () => {
 	<div class="admin" :class="{ 'carousel-mode': activeTab === 'carousel' }">
 
 		<div v-if="activeTab === 'posts'" class="left-column">
-
-			<AdminSidebar
-				ref="adminSidebarRef"
-				v-model:search="currentSearch"
-				:posts="posts"
-				@refresh-posts="refreshPosts"
-				@create-draft="onCreateDraft"
-				@new-post-loading="onNewPostLoading"
-				@postChanged="onPostChanged"
-			/>
-
+			<AdminSidebar />
 		</div>
 
 		<section class="main-area">
 
-			<template v-if="activeTab === 'posts'">
-				<PostEditor
-					v-if="post"
-					ref="postEditorRef"
-					:key="post._id"
-					:post="post"
-					@refresh="refreshPosts"
-					@update="(p) => post = p"
-				/>
-
-				<div
-					v-else
-					class="card else-card"
-				>
-					<PanelTitleBar>
-						Post Editor
-					</PanelTitleBar>
-
-					<div class="msg">
-						<p>Select a post to edit from the left sidebar, or create a new post.</p>
-					</div>
-				</div>
-			</template>
+			<div v-if="activeTab === 'posts'" class="post-columns">
+				<PostEditor class="post-editor-col" />
+				<PostSettings class="post-settings-col" />
+			</div>
 
 			<template v-else-if="activeTab === 'carousel'">
 				<CarouselEditor />
@@ -204,7 +70,7 @@ onMounted(async () => {
 		</section>
 
 		<div class="asset-tray">
-			<AssetBrowser ref="assetBrowserRef" />
+			<AssetBrowser />
 		</div>
 
 	</div>
@@ -261,13 +127,22 @@ $assetTrayHeight: 350px;
 		border-bottom: 3px solid white;
 		transition: left 0.3s ease;
 
-		.else-card {
-			padding-left: 3px;
+		// post editor + its settings column, side by side
+		.post-columns {
+			display: flex;
+			height: 100%;
 
-			.msg {
-				padding: 20px;
+			.post-editor-col {
+				flex: 1;
+				min-width: 0;
 			}
-		}// .else-card
+
+			.post-settings-col {
+				flex: 0 0 280px;
+				border-left: 3px solid white;
+				background: #fff;
+			}
+		}// .post-columns
 	}// .main-area
 
 	// asset drawer on bottom right
