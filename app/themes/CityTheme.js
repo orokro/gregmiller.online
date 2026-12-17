@@ -32,6 +32,8 @@ import { Glow } from './includes/City/glow.js';
 import { Post } from './includes/City/post.js';
 
 const SETTINGS_KEY = 'gm-city-settings';
+const FLOAT_GLOW = 0.18;		// cool glow on floating glass at night
+const SHARP_LAYER = 7;		// floating custom 3D elements: tilt-shift leaves these sharp
 
 const MOODS = {
 	night: {
@@ -66,20 +68,40 @@ function lampFlicker(t) {
 
 
 /**
- * Disposes every geometry / material / texture under an object.
+ * Frees what a city build created under an object: its own geometries, materials and
+ * textures (marked userData.cityOwned) and every InstancedMesh's instance buffers. Shared
+ * kit / model resources are left alone - the next build reuses them.
  */
 function disposeTree(root) {
+	const seen = new Set();
+	const free = (x) => {
+		if (x && x.userData && x.userData.cityOwned && !seen.has(x)) {
+			seen.add(x);
+			x.dispose();
+		}
+	};
 	root.traverse((o) => {
-		if (o.geometry) o.geometry.dispose();
+		if (o.isInstancedMesh) o.dispose();
+		free(o.geometry);
 		const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
 		for (const m of mats) {
-			for (const k of ['map', 'emissiveMap', 'normalMap']) {
-				// cloned per city build (roof map, asphalt); kit textures are shared, leave them
-				if (m[k] && m[k].userData && m[k].userData.cityOwned) m[k].dispose();
-			}
-			m.dispose();
+			for (const k of ['map', 'emissiveMap', 'normalMap']) free(m[k]);
+			free(m);
 		}
 	});
+}
+
+
+/**
+ * Disposes once the manager isn't compiling shaders in the background any more: three
+ * polls the programs of every material it's compiling, and freeing one mid-poll breaks it.
+ */
+function disposeWhenIdle(manager, fn, tries = 0) {
+	if (manager && manager._compiling && tries < 40) {
+		setTimeout(() => disposeWhenIdle(manager, fn, tries + 1), 250);
+		return;
+	}
+	try { fn(); } catch (e) { console.warn('CityTheme: dispose failed', e); }
 }
 
 
@@ -169,6 +191,14 @@ export class CityTheme {
 		this._prevCameraZ = manager.config.cameraZ;
 		manager.config.cameraZ = CFG.cameraZ;
 
+		// remember the scene / renderer state we change, so other themes get it back
+		this._prevState = {
+			envIntensity: manager.scene.environmentIntensity,
+			background: manager.scene.background,
+			toneMapping: manager.renderer.toneMapping,
+			exposure: manager.renderer.toneMappingExposure,
+		};
+
 		// our own tone mapping / grade happens in the post pipeline
 		manager.clearEnvironmentTexture();
 		manager.renderer.toneMapping = THREE.NoToneMapping;
@@ -235,36 +265,44 @@ export class CityTheme {
 		clearTimeout(this._rebuildTimer);
 		this.isReady = false;
 
-		if (this.group) {
-			manager.scene.remove(this.group);
-			disposeTree(this.group);
-			this.group = null;
-		}
-		if (this.debugLines) {
-			manager.scene.remove(this.debugLines);
-			this.debugLines.geometry.dispose();
-			this.debugLines = null;
-		}
-		if (this.cars) {
-			manager.scene.remove(this.cars.group);
-			disposeTree(this.cars.group);
-			this.cars = null;
-		}
-		if (this.glow) {
-			manager.scene.remove(this.glow.mesh);
-			this.glow.mesh.geometry.dispose();
-			this.glow.material.dispose();
-			this.glow = null;
-		}
+		// take everything out of the scene now, free it once any background compile is done
+		const trash = [];
+		if (this.group) { manager.scene.remove(this.group); trash.push(this.group); this.group = null; }
+		if (this.debugLines) { manager.scene.remove(this.debugLines); trash.push(this.debugLines); this.debugLines = null; }
+		if (this.cars) { manager.scene.remove(this.cars.group); trash.push(this.cars.group); this.cars = null; }
+		const glow = this.glow, post = this.post, env = this.envTex, bg = this.hiddenBg, sun = this.sun;
+		if (glow) manager.scene.remove(glow.mesh);
 		manager.scene.remove(this.hemi, this.sun, this.sun.target);
-		this.sun.shadow.map?.dispose();
-		this.post?.dispose();
+		this.glow = null;
 		this.post = null;
 
-		if (manager.scene.environment === this.envTex)
+		if (manager.scene.environment === env)
 			manager.scene.environment = null;
-		this.envTex?.dispose();
-		this.hiddenBg?.dispose();
+
+		// hand back the scene / renderer state (night mood dims the environment light and
+		// sets a dark background, which the glass materials' transmission also picks up)
+		const prev = this._prevState;
+		if (prev) {
+			manager.scene.environmentIntensity = prev.envIntensity ?? 1;
+			manager.scene.background = prev.background ?? null;
+			manager.renderer.toneMapping = prev.toneMapping;
+			manager.renderer.toneMappingExposure = prev.exposure ?? 1;
+		}
+
+		// custom 3D elements (title text etc.) back down to the page plane
+		this._liftCustomBoxes(manager, 0, true);
+
+		disposeWhenIdle(manager, () => {
+			for (const t of trash) {
+				disposeTree(t);
+				if (t.isLineSegments) { t.geometry.dispose(); t.material.dispose(); }
+			}
+			if (glow) { glow.mesh.geometry.dispose(); glow.material.dispose(); }
+			sun.shadow.map?.dispose();
+			post?.dispose();
+			env?.dispose();
+			bg?.dispose();
+		});
 
 		manager.config.cameraZ = this._prevCameraZ ?? 1000;
 		manager.setFrameMode('lazy');
@@ -344,8 +382,9 @@ export class CityTheme {
 		this._sig = sig;
 
 		if (this.group) {
-			m.scene.remove(this.group);
-			disposeTree(this.group);
+			const old = this.group;
+			m.scene.remove(old);
+			disposeWhenIdle(m, () => disposeTree(old));
 			this.group = null;
 		}
 
@@ -366,6 +405,10 @@ export class CityTheme {
 		this.city = city;
 		this.group = city.group;
 		m.scene.add(this.group);
+
+		// custom 3D elements (title text) float a little above the tallest roof
+		const top = new THREE.Box3().setFromObject(this.group).max.z;
+		this._liftZ = Number.isFinite(top) ? top + 40 * k : 0;
 
 		this._applySettings();
 		this._buildDebugLines();
@@ -431,8 +474,9 @@ export class CityTheme {
 
 		const m = this.manager;
 		if (this.debugLines) {
-			m.scene.remove(this.debugLines);
-			this.debugLines.geometry.dispose();
+			const old = this.debugLines;
+			m.scene.remove(old);
+			disposeWhenIdle(m, () => { old.geometry.dispose(); old.material.dispose(); });
 			this.debugLines = null;
 		}
 		if (!this.settings.lanes || !this.net) return;
@@ -510,11 +554,77 @@ export class CityTheme {
 
 
 	/**
+	 * The other themes put custom 3D elements (the 3D title text) just under the page
+	 * plane; here that's under the streets. Lift them above the rooftops, scaled down so
+	 * they keep the size they'd have on the page plane (the parallax still moves them,
+	 * which is what makes them read as floating). The engine re-measures elements back to
+	 * z = 0, so this runs every view.
+	 *
+	 * @param {ThreeManager} manager
+	 * @param {number} z - lift above the page plane
+	 * @param {boolean} [reset] - restore z = 0, scale 1
+	 * @param {boolean} [perspective] - false for flat (orthographic) renders: no size change
+	 */
+	/**
+	 * Night moods turn the environment light right down, which leaves glass and other
+	 * reflective floating elements nearly black. They get their own boost (and the glass a
+	 * faint cool glow, like a sign over the city); the original values come back on reset.
+	 *
+	 * @param {THREE.Material} m
+	 * @param {boolean} reset
+	 */
+	_litFloating(m, reset) {
+		if (!m || m.envMapIntensity === undefined) return;
+		const prev = m.userData.cityPrev;
+		if (reset) {
+			if (prev) {
+				m.envMapIntensity = prev.env;
+				if (m.emissive) { m.emissive.copy(prev.emissive); m.emissiveIntensity = prev.emissiveIntensity; }
+				delete m.userData.cityPrev;
+			}
+			return;
+		}
+		if (!prev)
+			m.userData.cityPrev = { env: m.envMapIntensity, emissive: m.emissive?.clone(), emissiveIntensity: m.emissiveIntensity };
+		const base = m.userData.cityPrev;
+		const envLevel = this.mood?.env ?? 1;
+		m.envMapIntensity = base.env * Math.min(12, Math.max(1, 0.9 / Math.max(envLevel, 0.01)));
+		if (m.emissive && m.transmission > 0) {
+			const glow = Math.max(0, 1 - envLevel) * FLOAT_GLOW;
+			m.emissive.copy(m.color).multiplyScalar(glow);
+			m.emissiveIntensity = 1;
+		}
+	}
+
+
+	_liftCustomBoxes(manager, z, reset = false, perspective = true) {
+		const camZ = manager.config.cameraZ || CFG.cameraZ;
+		const s = reset || !perspective ? 1 : Math.max(0.2, (camZ - z) / camZ);
+		manager.registeredElements?.forEach((data) => {
+			// not the page background or screen-fixed frames, just floating content
+			if (data.type !== 'customBox' || !data.group || data.fixed) return;
+			if (data.options?.name === 'app-cover-bg') return;
+			data.group.position.z = reset ? 0 : z;
+			data.group.scale.setScalar(s);
+			// on the sharp layer, so tilt-shift doesn't blur them
+			data.group.traverse((o) => {
+				if (!o.isMesh) return;
+				if (reset) o.layers.disable(SHARP_LAYER);
+				else o.layers.enable(SHARP_LAYER);
+				for (const m of Array.isArray(o.material) ? o.material : [o.material])
+					this._litFloating(m, reset);
+			});
+		});
+	}
+
+
+	/**
 	 * Before each region render: cars and lights for what's in (or near) the region.
 	 */
 	prepareView(manager, view) {
 
 		if (!this.traffic || !this.cars) return;
+		this._liftCustomBoxes(manager, this._liftZ || 0, false, view.perspective);
 		const r = view.region;
 		const rect = { x: r.x, y: r.y, w: r.w, h: r.h };
 		const k = this.layout.k;
@@ -572,7 +682,7 @@ export class CityTheme {
 				on: true,
 			};
 		}
-		this.post.render(manager.scene, manager.camera, performance.now() / 1000, screen);
+		this.post.render(manager.scene, manager.camera, performance.now() / 1000, screen, SHARP_LAYER);
 	}
 
 

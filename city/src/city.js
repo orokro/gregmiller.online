@@ -17,6 +17,13 @@ import { toFloatGeometry } from './geom.js';
 import { rng } from './traffic.js';
 
 const KIT_W = 2.0, KIT_D = 3.27, KIT_H = 4.63;
+
+/**
+ * Marks a geometry / material / texture as created by this city build (so it's freed when
+ * the city is rebuilt). Kit and model materials/geometries are shared between builds and
+ * are never marked.
+ */
+const own = (x) => { x.userData.cityOwned = true; return x; };
 const SIDEWALK = 0.73;		// depth of the kit's sidewalk, kit units
 
 const ROOF_ITEMS = ['Big_Vent', 'Chimney', 'Duct', 'Roof_AC', 'RoofExit', 'Skylight', 'Vent_01', 'Vent_02', 'Vent_03', 'WaterTank'];
@@ -164,7 +171,7 @@ function asphaltTexture() {
 		img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n;
 	}
 	g.putImageData(img, 0, 0);
-	const t = new THREE.CanvasTexture(c);
+	const t = own(new THREE.CanvasTexture(c));
 	t.wrapS = t.wrapT = THREE.RepeatWrapping;
 	t.colorSpace = THREE.SRGBColorSpace;
 	t.anisotropy = 4;
@@ -196,19 +203,19 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1, signalScen
 	for (let i = 1; i <= 3; i++) {
 		const base = kit.materials[`Windows_0${i}`];
 		if (!base) continue;
-		const lit = base.clone();
+		const lit = own(base.clone());
 		lit.emissive = new THREE.Color(1.0, 0.78, 0.5);
 		lit.emissiveMap = base.map;
 		lit.emissiveIntensity = 1.0;
 		winLit.push(lit);
-		const dark = base.clone();
+		const dark = own(base.clone());
 		dark.color = new THREE.Color(0.55, 0.6, 0.7);
 		winDark.push(dark);
 	}
 	for (let i = 1; i <= 5; i++) {
 		const base = kit.materials[`Store_Windows_0${i}`];
 		if (!base) continue;
-		const lit = base.clone();
+		const lit = own(base.clone());
 		lit.emissive = new THREE.Color(1.0, 0.85, 0.65);
 		lit.emissiveMap = base.map;
 		lit.emissiveIntensity = 1.0;
@@ -223,8 +230,8 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1, signalScen
 	const gw = bounds.x1 - bounds.x0, gh = bounds.y1 - bounds.y0;
 	tex.repeat.set(gw / 256, gh / 256);
 	const ground = new THREE.Mesh(
-		new THREE.PlaneGeometry(gw, gh),
-		new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92, metalness: 0 }),
+		own(new THREE.PlaneGeometry(gw, gh)),
+		own(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92, metalness: 0 })),
 	);
 	ground.position.set(bounds.x0 + gw / 2, -(bounds.y0 + gh / 2), 0);
 	ground.receiveShadow = true;
@@ -256,8 +263,8 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1, signalScen
 	}
 	if (marks.length) {
 		const im = new THREE.InstancedMesh(
-			new THREE.PlaneGeometry(1, 1),
-			new THREE.MeshStandardMaterial({ roughness: 0.7, emissive: 0xffffff, emissiveIntensity: 0.02 }),
+			own(new THREE.PlaneGeometry(1, 1)),
+			own(new THREE.MeshStandardMaterial({ roughness: 0.7, emissive: 0xffffff, emissiveIntensity: 0.02 })),
 			marks.length,
 		);
 		const m = new THREE.Matrix4();
@@ -424,8 +431,8 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1, signalScen
 	for (const m of buildStores(group, store[0], storeLit, stores)) emissiveMats.push({ m, k: 1.6 });
 
 	if (fills.length) {
-		const roofMat = new THREE.MeshStandardMaterial({ color: 0x55504a, roughness: 0.95 });
-		const g = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5);
+		const roofMat = own(new THREE.MeshStandardMaterial({ color: 0x55504a, roughness: 0.95 }));
+		const g = own(new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5));
 		const im = new THREE.InstancedMesh(g, roofMat, fills.length);
 		const m = new THREE.Matrix4();
 		const fh = KIT_H * S * 0.92;
@@ -440,8 +447,8 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1, signalScen
 	if (endWalks.length) {
 		const swPiece = base.find(pc => pc.mat.name === 'Sidewalk');
 		const h = swPiece ? Math.max(0.5, swPiece.geom.boundingBox.max.y * S) : 3;
-		const mat = new THREE.MeshStandardMaterial({ color: 0x77777a, roughness: 0.9 });
-		const g = new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5);
+		const mat = own(new THREE.MeshStandardMaterial({ color: 0x77777a, roughness: 0.9 }));
+		const g = own(new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5));
 		const im = new THREE.InstancedMesh(g, mat, endWalks.length);
 		const m = new THREE.Matrix4();
 		endWalks.forEach((r, i) => {
@@ -512,7 +519,7 @@ export function buildCity(layout, net, kit, lampScene, cfg, seed = 1, signalScen
 		lampScene.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
 		if (mesh) {
 			lampScene.updateMatrixWorld(true);
-			const g = toFloatGeometry(mesh.geometry).applyMatrix4(mesh.matrixWorld);
+			const g = own(toFloatGeometry(mesh.geometry).applyMatrix4(mesh.matrixWorld));
 			const ls = 19 * (cfg.k || 1);		// px per lamp-model unit (~70px tall)
 			// model: Y up, arm along +X  ->  world: Z up, arm along the facing direction
 			const im = new THREE.InstancedMesh(g, mesh.material, lamps.length);
@@ -575,9 +582,9 @@ function buildRoofs(group, piece, roofs, cfg) {
 
 	if (!piece || !roofs.length) return null;
 
-	const mat = piece.mat.clone();
+	const mat = own(piece.mat.clone());
 	if (mat.map) {
-		mat.map = mat.map.clone();
+		mat.map = own(mat.map.clone());
 		mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping;
 		mat.map.needsUpdate = true;
 	}
@@ -593,7 +600,7 @@ function buildRoofs(group, piece, roofs, cfg) {
 	};
 	mat.customProgramCacheKey = () => 'city-roof';
 
-	const geom = piece.geom.clone();
+	const geom = own(piece.geom.clone());
 	const uv = new Float32Array(roofs.length * 4);
 	roofs.forEach((r, i) => uv.set(r.uv, i * 4));
 	geom.setAttribute('aRoofUv', new THREE.InstancedBufferAttribute(uv, 4));
@@ -642,7 +649,7 @@ function buildStores(group, piece, mats, stores) {
 		const list = stores.filter(st => st.mat === mi);
 		if (!list.length) return;
 
-		const mat = base.clone();
+		const mat = own(base.clone());
 		mat.onBeforeCompile = (shader) => {
 			shader.vertexShader = shader.vertexShader
 				.replace('#include <common>', '#include <common>\nattribute vec2 aStore;\nvarying float vStoreHue;')
@@ -668,7 +675,7 @@ function buildStores(group, piece, mats, stores) {
 		mat.customProgramCacheKey = () => 'city-store';
 		out.push(mat);
 
-		const geom = piece.geom.clone();
+		const geom = own(piece.geom.clone());
 		const attr = new Float32Array(list.length * 2);
 		list.forEach((st, i) => { attr[i * 2] = st.flip; attr[i * 2 + 1] = st.hue; });
 		geom.setAttribute('aStore', new THREE.InstancedBufferAttribute(attr, 2));
@@ -699,7 +706,7 @@ function placeSignals(group, scene, signals, cfg) {
 	let head = null;
 	scene.traverse((o) => {
 		if (!o.isMesh) return;
-		const g = toFloatGeometry(o.geometry).applyMatrix4(o.matrixWorld);
+		const g = own(toFloatGeometry(o.geometry).applyMatrix4(o.matrixWorld));
 		g.computeBoundingBox();
 		pieces.push({ geom: g, mat: o.material });
 	});

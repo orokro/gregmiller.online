@@ -362,6 +362,7 @@ export class ThreeManager {
 		this._raf = 0;
 
 		clearTimeout(this._underlayTimer);
+		clearTimeout(this._compileTimer);
 		clearTimeout(this._reflowTimer);
 
 		if (this.resizeObserver)
@@ -1862,23 +1863,30 @@ export class ThreeManager {
 
 			// the canvas, plus any offscreen targets the theme renders the scene into (those
 			// need their own shader variants: linear output, no tone mapping)
-			const jobs = [this.renderer.compileAsync(this.scene, this.camera)];
+			const jobs = [this._compileAsyncSafe()];
 			const extra = (this.currentTheme && typeof this.currentTheme.getPrewarmTargets === 'function')
 				? (this.currentTheme.getPrewarmTargets(this) || [])
 				: [];
 			const prevTarget = this.renderer.getRenderTarget();
 			for (const target of extra) {
 				this.renderer.setRenderTarget(target);
-				jobs.push(this.renderer.compileAsync(this.scene, this.camera));
+				jobs.push(this._compileAsyncSafe());
 			}
 			this.renderer.setRenderTarget(prevTarget);
 
-			Promise.all(jobs)
-				.catch(() => {})
-				.finally(() => {
-					this._compiling = false;
-					this.kick();
-				});
+			// Never wait forever: if a material is disposed while three is still polling its
+			// program (e.g. a theme rebuilding mid-compile), three's poll throws and its
+			// promise never settles - so cap the wait and carry on rendering.
+			let settled = false;
+			const done = () => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(this._compileTimer);
+				this._compiling = false;
+				this.kick();
+			};
+			this._compileTimer = setTimeout(done, 4000);
+			Promise.all(jobs).catch(() => {}).finally(done);
 			return;
 		}
 
@@ -1912,6 +1920,34 @@ export class ThreeManager {
 				this.kick();
 			}, 300);
 		}
+	}
+
+
+	/**
+	 * Like renderer.compileAsync (starts compiling every material in the scene for the bound
+	 * target, then polls KHR_parallel_shader_compile until they're done), except a material
+	 * that gets disposed while we wait - a theme switching or rebuilding - just counts as done.
+	 * three's own version throws on those and never settles.
+	 *
+	 * @returns {Promise<void>}
+	 */
+	_compileAsyncSafe() {
+
+		const r = this.renderer;
+		const materials = r.compile(this.scene, this.camera);
+
+		return new Promise((resolve) => {
+			const check = () => {
+				if (!this.renderer) { resolve(); return; }
+				for (const m of materials) {
+					const program = r.properties.get(m).currentProgram;
+					if (!program || program.isReady()) materials.delete(m);
+				}
+				if (materials.size === 0) resolve();
+				else setTimeout(check, 10);
+			};
+			check();
+		});
 	}
 
 

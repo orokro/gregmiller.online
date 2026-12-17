@@ -54,6 +54,7 @@ export class CarRenderer {
 			const parts = [];
 			for (const m of meshes) {
 				const g = toFloatGeometry(m.geometry);
+				g.userData.cityOwned = true;
 				const rel = new THREE.Matrix4().multiplyMatrices(invRoot, m.matrixWorld);
 				// centre the car on its footprint, wheels on the ground
 				rel.premultiply(new THREE.Matrix4().makeTranslation(-centre.x, -box.min.y, -centre.z));
@@ -61,6 +62,7 @@ export class CarRenderer {
 				g.applyMatrix4(base);
 
 				const mat = m.material.clone();
+				mat.userData.cityOwned = true;
 				if (mat.transparent) {
 					// glass: keep it dark and glossy, opaque reads better from above
 					mat.transparent = false;
