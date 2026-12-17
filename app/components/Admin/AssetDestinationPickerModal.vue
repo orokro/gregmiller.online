@@ -88,8 +88,8 @@ function onSelectionChanged(items) {
 </script>
 <template>
 
-	<!-- teleported so window managers / transformed parents can't clip or offset it -->
-	<Teleport to="body">
+	<!-- teleported to the admin root so a window (or a transformed parent) can't clip or offset it -->
+	<Teleport to=".gm-admin">
 
 	<div v-if="show" class="modal-backdrop" @mousedown="onBackdrop">
 
@@ -168,145 +168,105 @@ function onSelectionChanged(items) {
 <style scoped lang="scss">
 
 // main wrapper that fills the page and is the backdrop for the modal
-.modal-backdrop{
+.modal-backdrop {
 
-	// postitioning and sizing
 	position: fixed;
 	inset: 0;
 	z-index: 9999;
+	background: rgba(0, 0, 0, 0.55);
 
-	// box settings
-	background: rgba(0,0,0,.45);
-
-	// layout
 	display: flex;
 	align-items: center;
 	justify-content: center;
 
-
 	// main modal box itself
-	.modal{
+	.modal {
 
-		// sixing
 		width: min(1100px, 92vw);
 		height: min(720px, 86vh);
 
-		// box settings
-		background: white;
-		border-radius: 10px;
+		background: var(--adm-bg);
+		border: 1px solid var(--adm-line);
+		border-radius: 6px;
 		overflow: hidden;
-		box-shadow: 0 12px 40px rgba(0,0,0,.25);
+		box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
 
-		// layout
 		display: flex;
 		flex-direction: column;
 
 		// header for the modal
-		.modal-header{
+		.modal-header {
 
-			// box settings
-			padding: 10px 12px;
-			border-bottom: 1px solid rgba(0,0,0,.12);
+			height: 30px;
+			padding: 0 4px 0 10px;
+			background: var(--adm-surface);
 
-			// layout
 			display: flex;
 			align-items: center;
 			justify-content: space-between;
 
-			// title for the modal (in the header)
-			.modal-title{
-				font-weight: bold;
-			}// .modal-title
+			.modal-title {
+				font-weight: 600;
+			}
 
-			// close button for the header
-			.modal-x{
-
-				// box settings
-				background: transparent;
+			.modal-x {
+				width: 24px;
+				height: 24px;
 				border: 0;
-				padding: 4px 10px;
-
-				// text styles
-				font-size: 22px;
+				border-radius: 4px;
+				background: transparent;
+				color: var(--adm-text-dim);
+				font-size: 18px;
 				line-height: 1;
-
-				// appear clickable
 				cursor: pointer;
 
-			}// .modal-x
-
+				&:hover {
+					background: rgba(229, 103, 107, 0.2);
+					color: #fff;
+				}
+			}
 		}// .modal-header
 
 		// main body of the modal where we'll host the vuefinder instance
-		.modal-body{
+		.modal-body {
 
-			// box settings
 			min-height: 0;
-			padding: 10px 12px;
+			padding: 10px;
 
-			// layout
 			flex: 1;
 			display: flex;
 			flex-direction: column;
 			gap: 8px;
 
-			// useful details
-			.hint{
+			.hint {
+				color: var(--adm-text-dim);
 
-				// text styles
-				font-size: 12px;
+				b {
+					color: var(--adm-text);
+					font-weight: 600;
+				}
+			}
 
-				// make it a bit less prominent since it's just extra info
-				opacity: .8;
-			}// .hint
-
-			// styles for our VueFinder instance in the modal
-			.vf-picker{
-
-				// box settings
-				border: 1px solid rgba(0,0,0,.12);
-				border-radius: 8px;
+			.vf-picker {
+				border: 1px solid var(--adm-line);
+				border-radius: 4px;
 				overflow: hidden;
-
-				// size
 				min-height: 0;
-
-				// layout
 				flex: 1;
-
-			}// .vf-picker
-
+			}
 		}// .modal-body
 
 	}// .modal
 
-	// styles for the footer with the move/cancel buttons
-	.modal-footer{
+	// footer with the move/cancel buttons
+	.modal-footer {
 
-		// box settings
-		padding: 10px 12px;
-		border-top: 1px solid rgba(0,0,0,.12);
+		padding: 6px 10px;
+		background: var(--adm-surface);
 
-		// layout
 		display: flex;
 		justify-content: flex-end;
-		gap: 10px;
-
-		// move/cancel button styles along the bottom
-		.btn{
-			// box settings
-			border: 0;
-			border-radius: 999px;
-			padding: 8px 14px;
-
-			// appear clickable
-			cursor: pointer;
-
-		}// .btn
-
-		// button colors
-		.primary{ background: #00ABAE; color: white; }
-		.secondary{ background: #eee; color: #333; }
+		gap: 6px;
 
 	}// .modal-footer
 

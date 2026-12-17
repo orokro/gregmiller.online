@@ -19,7 +19,6 @@ import { RemoteDriver, contextMenuItems } from 'vuefinder';
 import { ref, watch, onMounted, onBeforeUnmount, useId } from 'vue';
 
 // components
-import PanelTitleBar from './PanelTitleBar.vue';
 import AssetDestinationPickerModal from './AssetDestinationPickerModal.vue';
 
 // shared admin state
@@ -226,8 +225,6 @@ defineExpose({
 
 	<div class="asset-manager" ref="rootRef">
 
-		<PanelTitleBar>Asset Browser</PanelTitleBar>
-
 		<!-- use our vue-finder library to provide a full-featured file browser interface -->
 		<vue-finder
 			:key="finderKey"
@@ -283,26 +280,26 @@ defineExpose({
 	// main outer-wrapper
 	.asset-manager{
 
-		// box model and sizing
-		height: 100%;
-		min-height: 0;
-		padding-left: 3px;
+		position: absolute;
+		inset: 0;
 
 		// layout
 		display: flex;
 		flex-direction: column;
 
-		// Make VueFinder fill the remaining space
-		:deep(#gm_asset_manager) {
+		// Make VueFinder fill the window
+		:deep(.vuefinder) {
 			flex: 1;
 			min-height: 0;
 			height: 100% !important; // Force it to respect flex container
+			border: 0;
+			border-radius: 0;
 
 			.vf-main {
 				height: 100%; // Ensure internal container fills
 			}// .vf-main
 
-		}// :deep(#gm_asset_manager)
+		}// :deep(.vuefinder)
 
 	}// .asset-manager
 

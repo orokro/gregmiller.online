@@ -9,9 +9,6 @@
 // vue
 import { computed, onBeforeUnmount } from 'vue';
 
-// components
-import PanelTitleBar from './PanelTitleBar.vue';
-
 // shared admin state (so multiple post lists stay in sync)
 import { useAdminStore } from '~/composables/useAdminStore';
 
@@ -75,11 +72,9 @@ onBeforeUnmount(() => {
 </script>
 <template>
 
-	<aside class="left-column">
+	<aside class="post-list">
 
-		<PanelTitleBar>Posts</PanelTitleBar>
-
-		<div class="row controls">
+		<div class="adm-bar">
 			<input
 				:value="search"
 				class="input"
@@ -87,8 +82,8 @@ onBeforeUnmount(() => {
 				placeholder="Search posts…"
 				@input="refreshPostsDebounced"
 			/>
-			<button class="btn" type="button" @click="createDraft">
-				New
+			<button class="btn primary" type="button" title="Create a new draft post" @click="createDraft">
+				+ New
 			</button>
 		</div>
 
@@ -96,157 +91,100 @@ onBeforeUnmount(() => {
 			<div
 				v-for="p in filteredPosts"
 				:key="p._id"
-				class="list-item post-row"
+				class="post-row"
 				:class="{ active: p._id === selectedId }"
 				@click="selectPost(p._id)"
 			>
 				<div class="li-title">{{ p.title || '(Untitled)' }}</div>
 				<div class="li-meta">
-					<span class="pill">{{ p.status || 'published' }}</span>
-
+					<span class="pill" :class="p.status || 'published'">{{ p.status || 'published' }}</span>
 					<span v-if="p.date" class="muted">{{ formatDate(p.date) }}</span>
 				</div>
 			</div>
 
-			<div v-if="!posts.length" class="empty">
+			<div v-if="!posts.length" class="adm-empty">
 				No posts found.
 			</div>
 		</div>
-
 
 	</aside>
 
 </template>
 <style lang="scss" scoped>
 
-$primary: #00ABAE;
-$secondary: #7561AA;
-$bg: #f6f8fb;
-$text: #101828;
-$border: rgba(16, 24, 40, 0.12);
-$shadow: 0 10px 26px rgba(16, 24, 40, 0.08);
+.post-list {
 
-/* ====== LEFT COLUMN ====== */
-.left-column {
+	position: absolute;
+	inset: 0;
 
-	// allow nothing to escape
-	overflow: hidden;
+	display: flex;
+	flex-direction: column;
 
-	// box settings
-	position: relative;
-
-	// row in the left column
-	.row{
-
-		// lay out
-		display: flex;
-		gap: 10px;
-		margin-bottom: 10px;
-
-	}// .row
-
-	// row with the search box & new button
-	.controls {
-
-		// box settings
-		padding: 10px;
-		border-bottom: 1px solid $border;
-		background: #fff;
-
-		// the search text box
-		input {
-			width: 160px;
-			border-radius: 8px;
-			padding: 4px;
-		}// input
-
-
-		// the "new" button
-		button {
-
-			// box styles
-			background: $primary;
-			border-radius: 100px;
-			border: 2px solid white;
-			padding: 6px 14px;
-
-			// text styles
-			color: white;
-			font-weight: bolder;
-
-			// cursor styles
-			cursor: pointer;
-
-			// hover effect
-			&:hover{
-				background: white;
-				color: $primary;
-			}// &:hover
-
-		}// button
-
-	}// .controls
+	.adm-bar .input {
+		flex: 1;
+		min-width: 0;
+	}
 
 	// list of posts
-	.list{
-
-		// position fixed
-		position: absolute;
-		top: 74px;
-		bottom: 0px;
-		left: 0px;
-		right: 0px;
-
-		// allow scrolling
+	.list {
+		flex: 1;
+		min-height: 0;
 		overflow: auto;
-		// padding-right: 4px;
+		padding: 2px 0;
+	}
 
-		// one of the rows in the list
-		.post-row{
+	// one post
+	.post-row {
 
-			// box styles
-			background: white;
-			padding: 8px 10px;
-			margin-bottom: 2px;
+		padding: 5px 10px 6px;
+		border-left: 2px solid transparent;
+		cursor: pointer;
 
-			// text styles
-			color: $secondary;
-			font-weight: bold;
+		.li-title {
+			color: var(--adm-text);
+			font-weight: 600;
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
 
-			// cursor styles
-			cursor: pointer;
+		.li-meta {
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			margin-top: 1px;
+			color: var(--adm-text-faint);
+			font-size: 11px;
+		}
 
-			// for animation
-			transition: .15s;
+		.pill {
+			padding: 0 5px;
+			border-radius: 3px;
+			background: var(--adm-surface-2);
+			font-size: 10px;
+			text-transform: uppercase;
+			letter-spacing: 0.4px;
+			color: #e8b34a;
 
-			&:hover{
-				border-color: $primary;
+			&.published {
+				color: var(--adm-accent-hi);
+			}
+		}
 
-				background: $secondary;
-				color: white;
-			}// &:hover
+		&:hover {
+			background: var(--adm-surface-3);
+		}
 
-			&.active{
-				background: $primary;
-				color: white;
-			}// &.active
+		&.active {
+			background: var(--adm-accent-soft);
+			border-left-color: var(--adm-accent-hi);
 
-			.pill, .muted {
+			.li-title {
+				color: #fff;
+			}
+		}
+	}
 
-				// box styles
-				margin-right: 5px;
-
-				// text styles
-				font-weight: normal;
-				font-size: 12px;
-				font-style: italic;
-
-			}// .pill, .muted
-
-		}// .post-row
-
-	}// .list
-
-}// .left-column
+}// .post-list
 
 </style>

@@ -11,9 +11,6 @@
 // vue
 import { ref, onMounted } from 'vue';
 
-// components
-import PanelTitleBar from './PanelTitleBar.vue';
-
 // shared admin state (so multiple carousel editors edit the same slide list)
 import { useAdminStore } from '~/composables/useAdminStore';
 
@@ -106,17 +103,15 @@ onMounted(() => {
 		@dragover.prevent
 		@drop="onDropAsset"
 	>
-		<PanelTitleBar>Hero Carousel Editor</PanelTitleBar>
-
 		<div v-if="err" class="notice error">{{ err }}</div>
 		<div v-if="ok" class="notice ok">{{ ok }}</div>
 
 		<div class="editor-body">
 			<div class="instructions">
-				Drag images from the Asset Browser below to add new slides. Drag the handles (⠿) to reorder.
+				Drag images or videos from an Asset Browser window onto this window to add slides. Drag the handles (⠿) to reorder.
 			</div>
 
-			<div v-if="loading" class="status">Loading slides...</div>
+			<div v-if="loading" class="adm-empty">Loading slides…</div>
 			
 			<div v-else class="slides-list">
 				<div 
@@ -162,14 +157,15 @@ onMounted(() => {
 					</button>
 				</div>
 
-				<div v-if="!slides.length" class="empty-msg">
+				<div v-if="!slides.length" class="adm-empty">
 					No slides yet. Drag some images here!
 				</div>
 			</div>
 		</div>
 
-		<div class="editor-footer">
+		<div class="adm-bar editor-footer">
 			<span v-if="dirty" class="dirty">● Unsaved changes</span>
+			<span class="adm-gap"></span>
 			<button class="btn primary" @click="saveSlides" :disabled="saving">
 				{{ saving ? 'Saving...' : 'Save Carousel' }}
 			</button>
@@ -180,206 +176,101 @@ onMounted(() => {
 </template>
 <style scoped lang="scss">
 
-$primary: #00ABAE;
-$secondary: #7561AA;
-$border: rgba(16, 24, 40, 0.12);
-$text: #101828;
-
 .carousel-editor {
-	height: 100%;
+
+	position: absolute;
+	inset: 0;
+
 	display: flex;
 	flex-direction: column;
-	background: #fff;
-	padding-left: 3px;
 
 	.editor-body {
 		flex: 1;
+		min-height: 0;
 		overflow-y: auto;
-		padding: 16px;
+		padding: 10px;
 
 		.instructions {
-			font-size: 13px;
-			color: rgba($text, 0.6);
-			margin-bottom: 20px;
-			padding: 10px;
-			background: #f8f9fa;
-			border-radius: 8px;
-			border: 1px dashed $border;
-		}
-
-		.slides-list {
-			display: flex;
-			flex-direction: column;
-			gap: 12px;
-
-			.slide-row {
-				display: flex;
-				align-items: center;
-				gap: 12px;
-				padding: 8px 12px;
-				background: #fff;
-				border: 1px solid $border;
-				border-radius: 8px;
-				box-shadow: 0 2px 5px rgba(0,0,0,0.02);
-				transition: transform 0.2s, box-shadow 0.2s;
-
-				&:hover {
-					border-color: rgba($primary, 0.4);
-					box-shadow: 0 4px 10px rgba(0,0,0,0.05);
-				}
-
-				&.dragging {
-					opacity: 0.5;
-					background: #f8f9fa;
-					border-style: dashed;
-				}
-
-				.drag-handle {
-					cursor: grab;
-					font-size: 20px;
-					color: rgba($text, 0.3);
-					padding: 0 4px;
-					user-select: none;
-					
-					&:active {
-						cursor: grabbing;
-					}
-				}
-
-				.slide-thumb {
-					width: 80px;
-					height: 60px;
-					border-radius: 6px;
-					overflow: hidden;
-					background: #eee;
-					flex-shrink: 0;
-
-					img {
-						width: 100%;
-						height: 100%;
-						object-fit: cover;
-					}
-				}
-
-				.slide-fields {
-					flex: 1;
-					display: flex;
-					gap: 12px;
-
-					.field-group {
-						display: flex;
-						flex-direction: column;
-						gap: 4px;
-						flex: 1;
-
-						label {
-							font-size: 11px;
-							font-weight: 600;
-							color: rgba($text, 0.5);
-						}
-
-						&.duration {
-							flex: 0 0 100px;
-						}
-					}
-				}
-			}
-
-			.empty-msg {
-				text-align: center;
-				padding: 40px;
-				color: rgba($text, 0.4);
-				font-style: italic;
-			}
+			margin-bottom: 10px;
+			color: var(--adm-text-faint);
 		}
 	}
 
-	.editor-footer {
-		padding: 12px 16px;
-		border-top: 1px solid $border;
+	.slides-list {
 		display: flex;
-		justify-content: flex-end;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	// one slide
+	.slide-row {
+
+		display: flex;
 		align-items: center;
-		gap: 12px;
+		gap: 10px;
+		padding: 6px 8px 6px 4px;
+		border: 1px solid var(--adm-line);
+		border-radius: 4px;
+		background: var(--adm-surface-2);
 
-		.dirty {
-			font-size: 13px;
-			color: rgba($text, 0.7);
+		&.dragging {
+			opacity: 0.45;
+			border-color: var(--adm-accent);
+		}
+
+		.drag-handle {
+			padding: 0 2px;
+			color: var(--adm-text-faint);
+			font-size: 18px;
+			cursor: grab;
+			user-select: none;
+
+			&:hover {
+				color: var(--adm-text);
+			}
+		}
+
+		.slide-thumb {
+			flex: 0 0 auto;
+			width: 120px;
+			height: 68px;
+			border-radius: 3px;
+			overflow: hidden;
+			background: #000;
+
+			img,
+			video {
+				width: 100%;
+				height: 100%;
+				object-fit: cover;
+				display: block;
+			}
+		}
+
+		.slide-fields {
+			flex: 1;
+			min-width: 0;
+			display: flex;
+			gap: 8px;
+
+			.field-group {
+				flex: 1;
+				min-width: 0;
+				display: flex;
+				flex-direction: column;
+				gap: 2px;
+
+				label {
+					color: var(--adm-text-dim);
+					font-size: 11px;
+				}
+
+				&.duration {
+					flex: 0 0 100px;
+				}
+			}
 		}
 	}
 }
 
-.input {
-	border: 1px solid $border;
-	border-radius: 8px;
-	padding: 6px 10px;
-	font-size: 13px;
-	width: 100%;
-
-	&:focus {
-		outline: none;
-		border-color: $primary;
-	}
-}
-
-.btn {
-	padding: 8px 16px;
-	border-radius: 10px;
-	border: 1px solid rgba($primary, 0.4);
-	background: #fff;
-	cursor: pointer;
-	font-size: 14px;
-
-	&.primary {
-		background: $primary;
-		color: #fff;
-		border: none;
-	}
-
-	&:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
-	}
-}
-
-.btn-icon {
-	background: transparent;
-	border: none;
-	padding: 8px;
-	cursor: pointer;
-	border-radius: 8px;
-	opacity: 0.4;
-	transition: opacity 0.2s, background 0.2s;
-
-	&:hover {
-		opacity: 1;
-		background: rgba(0,0,0,0.05);
-	}
-
-	&.danger {
-		color: #e54848;
-		&:hover {
-			background: rgba(#e54848, 0.1);
-		}
-	}
-}
-
-.notice {
-	margin: 0 16px 16px;
-	padding: 10px 14px;
-	border-radius: 8px;
-	font-size: 13px;
-
-	&.error {
-		background: #fee2e2;
-		color: #991b1b;
-		border: 1px solid #fecaca;
-	}
-
-	&.ok {
-		background: #dcfce7;
-		color: #166534;
-		border: 1px solid #bbf7d0;
-	}
-}
 </style>

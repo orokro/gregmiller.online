@@ -12,9 +12,6 @@
 // vue
 import { ref, computed, onMounted, onBeforeUnmount, useId } from 'vue';
 
-// components
-import PanelTitleBar from './PanelTitleBar.vue';
-
 // shared admin state
 import { useAdminStore } from '~/composables/useAdminStore';
 
@@ -117,11 +114,7 @@ onBeforeUnmount(() => {
 
 		<div class="post-settings-area">
 
-			<PanelTitleBar>
-				Post Settings
-			</PanelTitleBar>
-
-			<div v-if="!draft" class="status">
+			<div v-if="!draft" class="adm-empty">
 				{{ loadingPost ? 'Loading selected post…' : 'No post selected.' }}
 			</div>
 
@@ -232,125 +225,76 @@ onBeforeUnmount(() => {
 </template>
 <style lang="scss" scoped>
 
-$primary: #00ABAE;
-$secondary: #7561AA;
-$bg: #f6f8fb;
-$text: #101828;
-$border: rgba(16, 24, 40, 0.12);
-$shadow: 0 10px 26px rgba(16, 24, 40, 0.08);
-
-
-// wrapper so notices sit above the list
 .post-settings-wrapper {
-	height: 100%;
-	display: flex;
-	flex-direction: column;
-	padding-left: 3px;
 
-	.status {
-		padding: 20px;
-		color: rgba($text, 0.6);
-		font-size: 14px;
+	position: absolute;
+	inset: 0;
+
+	.post-settings-area {
+		height: 100%;
+		display: flex;
+		flex-direction: column;
 	}
-}
-
-// area with post settings like categories, tags, etc
-// (i.e. the right column of the post editor)
-.post-settings-area {
-
-	// layout
-	flex: 1;
-	display: flex;
-	flex-direction: column;
-
-	// sizing
-	width: 100%;
-	min-height: 0;
-	height: 100%;
-
-	// box settings
-	
-	background: #fff;
-	overflow-x: hidden;
-
-	// header for the settings area
-	.settings-header {
-
-		// box settings
-		padding: 12px 14px;
-		border-bottom: 1px solid $border;
-		background: #fafafa;
-
-		h3 {
-			margin: 0;
-			font-size: 14px;
-			font-weight: 600;
-			color: $text;
-		}// h3
-
-	}// .settings-header
 
 	// list of settings
 	.settings-list {
 		flex: 1;
+		min-height: 0;
 		overflow-y: auto;
 		overflow-x: hidden;
-		padding: 14px;
+		padding: 10px 12px;
+	}
 
-		// item in the category list
-		.category-item {
-			display: flex;
-			gap: 6px;
-			margin-bottom: 6px;
-			align-items: center;
+	// one setting
+	.setting-row {
+
+		margin-bottom: 12px;
+
+		.label {
+			display: block;
+			margin-bottom: 3px;
+			color: var(--adm-text-dim);
+			font-size: 11px;
 		}
 
-		// row in the list of settings
-		.setting-row {
-			margin-bottom: 16px;
+		&.centered {
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			text-align: center;
+		}
+	}
 
-			// label for the row
-			.label {
-				display: block;
-				font-size: 12px;
-				font-weight: 500;
-				margin-bottom: 4px;
-				color: rgba($text, 0.7);
-			}// .label
+	// one category (input + remove)
+	.category-item {
+		display: flex;
+		gap: 4px;
+		margin-bottom: 4px;
+		align-items: center;
+	}
 
-			&.centered {
-				display: flex;
-				flex-direction: column;
-				align-items: center;
-				text-align: center;
-			}// .centered
+	.btn.mini {
+		margin-top: 2px;
+	}
 
-		}// .setting-row
-
-	}// .settings-list
-
-
-	// thumbnail selection area
+	// featured image button
 	.thumb-box-mini {
 
-		// box settings
-		width: 80px;
-		height: 80px;
-		border: 1px solid $border;
-		background: #f0f0f0;
-		overflow: hidden;
+		width: 96px;
+		height: 96px;
 		padding: 0;
-
-		// appear clickable
+		border: 1px dashed var(--adm-line);
+		border-radius: 4px;
+		background: var(--adm-bg-deep);
+		overflow: hidden;
 		cursor: pointer;
 
-		// layout
 		display: flex;
 		align-items: center;
 		justify-content: center;
 
 		&:hover {
-			border-color: $primary;
+			border-color: var(--adm-accent);
 		}
 
 		img {
@@ -360,132 +304,25 @@ $shadow: 0 10px 26px rgba(16, 24, 40, 0.08);
 		}
 
 		.thumb-placeholder-text {
-
-			// text settings
+			color: var(--adm-text-faint);
 			font-size: 11px;
-			color: $secondary;
-			font-weight: 600;
-		}// .thumb-placeholder-text
+		}
+	}
 
-		// file path renderer for thumbnail
-		.mini-path {
+	// file name under the featured image
+	.mini-path {
+		max-width: 100%;
+		margin-top: 4px;
+		overflow: hidden;
+		color: var(--adm-text-faint);
+		font-size: 10px;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 
-			// box settings
-			margin-top: 4px;
-			max-width: 100%;
-			overflow: hidden;
-
-			// text settings
-			font-size: 10px;
-			color: #999;
-			text-overflow: ellipsis;
-			white-space: nowrap;
-
-		}// .mini-path
-
-	}// .thumb-box-mini
-
-
-	// for extra tall bois
 	.tall-input {
 		height: 54px;
 		resize: none;
-		font-family: inherit;
-
-	}// .tall-input
-
-}// .post-settings-area
-
-// broadly style our controls
-.input{
-
-	// box settings
-	border: 1px solid $border;
-	border-radius: 12px;
-	padding: 8px 10px;
-	background: #fff;
-	width: 100%;
-	box-sizing: border-box;
-
-	// text settings
-	font-size: 14px;
-	color: $text;
-
-	&:focus{
-		outline: none;
-		border-color: $primary;
-		box-shadow: 0 0 0 3px rgba($primary, .12);
-	}
-}// input
-
-.row{
-	display: flex;
-	gap: 10px;
-	align-items: center;
-}// .row
-
-// wrap utility for rows that might need to break on smaller screens
-.wrap{
-	flex-wrap: wrap;
-}
-
-// broadly style buttons
-.btn{
-
-	// box settings
-	border-radius: 12px;
-	padding: 8px 12px;
-	border: 1px solid rgba($primary, .4);
-	background: #fff;
-
-	// text settings
-	color: $text;
-	font-size: 14px;
-
-	// appear clickable
-	cursor: pointer;
-
-	&:hover{
-		box-shadow: 0 0 0 3px rgba($primary, .1);
-	}
-
-	&.danger{
-		border-color: #e54848;
-		color: #e54848;
-	}
-
-	&.mini {
-		padding: 4px 8px;
-		font-size: 11px;
-		border-radius: 8px;
-		margin-top: 4px;
-	}
-}// .btn
-
-.btn-icon {
-	background: transparent;
-	border: none;
-	padding: 4px;
-	cursor: pointer;
-	border-radius: 4px;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	font-size: 14px;
-	line-height: 1;
-	opacity: 0.6;
-	transition: opacity 0.2s, background-color 0.2s;
-
-	&:hover {
-		opacity: 1;
-		background: rgba(0, 0, 0, 0.05);
-	}
-
-	&.danger {
-		color: #e54848;
-		&:hover {
-			background: rgba(#e54848, 0.1);
-		}
 	}
 }
 

@@ -4,254 +4,276 @@
 
 	Admin layout shell.
 
-	This will be the root theme / styles for admin pages.
+	The editor page fills the whole screen with vue-win-mgr (which draws its own top
+	and status bars), so this layout is just the dark backdrop + the shared admin
+	theme: CSS variables and the common control styles (.btn, .input, ...) that every
+	admin panel uses. Everything lives under .gm-admin so none of it leaks onto the
+	public site after you leave the admin.
 
-	This is used now that app.vue has the <NuxtLayout> wrapper.
+	Palette borrowed from Mozart: #31313B bars, #1b1b20 window bodies, teal accent.
 -->
 <script setup>
 
-// imports
-import { useAdminTab } from '~/composables/useAdmin';
-
-const route = useRoute();
-
-const err = ref('');
-
+// styles for the asset browser & window manager
 import 'vuefinder/dist/style.css';
-
-
-const activeTab = useAdminTab();
-
-/**
- * Whether to show the logout button
- */
-const showLogout = computed(() => {
-	return route.path !== '/gm-admin/login';
-});
-
-/**
- * Switch tab
- */
-function setTab(tab) {
-	activeTab.value = tab;
-}
-
-
-/**
- * Log out the current admin user
- */
-async function logout() {
-	err.value = '';
-
-	try {
-		await $fetch('/api/admin/logout', { method: 'POST', credentials: 'include' });
-		await navigateTo('/gm-admin/login');
-	} catch {
-		err.value = 'Logout failed';
-	}
-}
+import 'vue-win-mgr/dist/style.css';
 
 </script>
 <template>
 
-	<div class="admin-shell">
-
-		<header class="topbar">
-
-			<div class="brand">
-				<NuxtLink to="/gm-admin" class="brand-link">GM Admin</NuxtLink>
-			</div>
-
-			<nav v-if="showLogout" class="admin-tabs">
-				<button 
-					class="tab-btn" 
-					:class="{ active: activeTab === 'posts' }"
-					@click="setTab('posts')"
-				>
-					Post Editor
-				</button>
-				<button 
-					class="tab-btn" 
-					:class="{ active: activeTab === 'carousel' }"
-					@click="setTab('carousel')"
-				>
-					Carousel Editor
-				</button>
-			</nav>
-
-			<div class="actions">
-				<button v-if="showLogout" type="button" class="btn" @click="logout">
-					Log out
-				</button>
-			</div>
-
-		</header>
-
-		<main class="main">
-			<slot />
-		</main>
-
-		<div v-if="err" class="toast">
-			{{ err }}
-		</div>
-
+	<div class="gm-admin">
+		<slot />
 	</div>
 
 </template>
 <style lang="scss">
-/* Global reset for admin layout to prevent body scroll */
-html, body {
+
+/* the admin is a full-screen app: no page scroll (only while it's showing) */
+html:has(.gm-admin),
+body:has(.gm-admin) {
 	margin: 0;
 	padding: 0;
 	overflow: hidden;
 	height: 100%;
+	background: #101013;
 }
-</style>
 
-<style scoped lang="scss">
+/* theme tokens - on :root so teleported things (modals) get them too */
+:root {
+	--adm-app-bg: #101013;
+	--adm-bg: #1b1b20;
+	--adm-bg-deep: #16161b;
+	--adm-surface: #31313B;
+	--adm-surface-2: #26262C;
+	--adm-surface-3: #2a2a33;
+	--adm-line: #3a3a46;
+	--adm-text: #d6d6de;
+	--adm-text-dim: #9a9aa6;
+	--adm-text-faint: #7a7a88;
+	--adm-accent: #00978E;
+	--adm-accent-hi: #00b3a8;
+	--adm-accent-soft: rgba(0, 151, 142, 0.18);
+	--adm-danger: #e5676b;
+	--adm-ok: #3ccf8e;
+	--adm-font: 12px/1.5 "Segoe UI", system-ui, sans-serif;
+}
 
-$primary: #00ABAE;
-$secondary: #7561AA;
-$bg: #f6f8fb;
-$text: #101828;
-$border: rgba(16, 24, 40, 0.12);
-$shadow: 0 10px 26px rgba(16, 24, 40, 0.08);
+/* vue-win-mgr's menus are drawn on <body>, outside .gm-admin, so give them the admin font here */
+.mx-context-menu.vue-win-mgr-theme {
+	font: 12px/1.5 "Segoe UI", system-ui, sans-serif;
+}
 
-.admin-shell{
+/*
+	VueFinder (asset browser) in the admin palette.
+	Its themes set these variables on .vuefinder__themer[data-theme=...]; the doubled class
+	out-ranks that. Not under .gm-admin because VueFinder floats some menus outside its root.
+*/
+.vuefinder__themer.vuefinder__themer[data-theme],
+.selection-area-container.selection-area-container[data-theme] {
+	--vf-selection-bg: rgba(0, 151, 142, 0.18);
+	--vf-selection-border: #00978E;
+	--vf-bg-primary: #1b1b20;
+	--vf-bg-secondary: #16161b;
+	--vf-bg-tertiary: #26262C;
+	--vf-bg-hover: #2a2a33;
+	--vf-bg-selected: rgba(0, 151, 142, 0.28);
+	--vf-bg-disabled: #26262C;
+	--vf-text-primary: #d6d6de;
+	--vf-text-secondary: #9a9aa6;
+	--vf-text-tertiary: #7a7a88;
+	--vf-text-disabled: #5a5a66;
+	--vf-text-inverse: #101013;
+	--vf-border-primary: #3a3a46;
+	--vf-border-secondary: #2a2a33;
+	--vf-border-focus: #00978E;
+	--vf-border-error: #e5676b;
+	--vf-accent-primary: #00978E;
+	--vf-accent-secondary: #00b3a8;
+	--vf-accent-success: #3ccf8e;
+	--vf-accent-warning: #e8b34a;
+	--vf-accent-error: #e5676b;
+	--vf-interactive-hover: #2a2a33;
+	--vf-interactive-active: #3a3a46;
+	--vf-interactive-focus: rgba(0, 151, 142, 0.25);
+	--vf-shadow-sm: #0006;
+	--vf-shadow-md: #00000080;
+	--vf-shadow-lg: #0009;
+	--vf-shadow-modal: #00000099;
+	--vf-overlay-bg: rgba(16, 16, 19, 0.7);
+	--vf-overlay-border: #3a3a46;
+	--vf-overlay-text: #9a9aa6;
+	--vf-dropdown-bg: #26262C;
+	--vf-dropdown-border: #3a3a46;
+	--vf-dropdown-text: #d6d6de;
+	--vf-dropdown-hover: #31313B;
+	--vf-scrollbar-handle: #4a4a5866;
+	--vf-scrollbar-handle-hover: #4a4a58aa;
+	--vf-scrollbar-handle-active: #4a4a58;
+}
 
-	// box settings
-	height: 100vh;
-	overflow: hidden;
-	background: $bg;
+.gm-admin {
 
-	// text settings
-	color: $text;
+	position: fixed;
+	inset: 0;
+	background: var(--adm-app-bg);
+	color: var(--adm-text);
+	font: var(--adm-font);
+	color-scheme: dark;
 
-	// bar a long the top
-	.topbar{
+	/* ---- common controls, used by every panel ---- */
 
-		// box settings
-		height: 56px;
-		padding: 0 16px;
-		background: #fff;
-		border-bottom: 3px solid white;
-		box-shadow: $shadow;
+	.btn {
+		box-sizing: border-box;
+		height: 24px;
+		padding: 0 10px;
+		border: 1px solid var(--adm-line);
+		border-radius: 4px;
+		background: var(--adm-surface);
+		color: var(--adm-text);
+		font: var(--adm-font);
+		cursor: pointer;
+		white-space: nowrap;
 
-		// layout
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
+		&:hover:not(:disabled) {
+			background: #3a3a46;
+			border-color: #4a4a58;
+		}
 
-		// title link
-		.brand-link{
+		&:disabled {
+			opacity: 0.4;
+			cursor: default;
+		}
 
-			// text settings
-			text-decoration: none;
-			font-weight: 800;
-			letter-spacing: 0.3px;
-			color: $primary;
+		&.primary {
+			background: var(--adm-accent);
+			border-color: var(--adm-accent);
+			color: #fff;
 
-		}// .brand-link
-
-		.admin-tabs {
-			display: flex;
-			gap: 8px;
-			align-self: flex-end;
-			height: 40px;
-
-			.tab-btn {
-				padding: 0 20px;
-				border: 1px solid $border;
-				border-bottom: none;
-				border-radius: 12px 12px 0 0;
-				background: #f0f0f0;
-				color: rgba($text, 0.6);
-				font-size: 13px;
-				font-weight: 600;
-				cursor: pointer;
-				transition: all 0.2s;
-
-				&:hover {
-					background: #e8e8e8;
-					color: $text;
-				}
-
-				&.active {
-					background: #fff;
-					color: $primary;
-					border-color: white;
-					border-top: 2px solid $primary;
-					box-shadow: 0 -2px 10px rgba(0,0,0,0.05);
-					height: 42px;
-					margin-top: -2px;
-				}
+			&:hover:not(:disabled) {
+				background: var(--adm-accent-hi);
+				border-color: var(--adm-accent-hi);
 			}
 		}
 
-		// just a container for action buttons
-		.actions{
+		&.danger {
+			color: var(--adm-danger);
 
-			// layout
-			display: flex;
-			gap: 10px;
-			align-items: center;
+			&:hover:not(:disabled) {
+				background: rgba(229, 103, 107, 0.15);
+				border-color: var(--adm-danger);
+			}
+		}
 
-			// buttons in the actions area
-			.btn{
+		&.mini {
+			height: 20px;
+			padding: 0 8px;
+			font-size: 11px;
+		}
+	}
 
-				// box settings
-				padding: 8px 12px;
-				border-radius: 12px;
-				border: 1px solid rgba($primary, 0.35);
-				background: #fff;
+	.btn-icon {
+		width: 22px;
+		height: 22px;
+		flex: 0 0 auto;
+		padding: 0;
+		border: 0;
+		border-radius: 4px;
+		background: transparent;
+		color: var(--adm-text-dim);
+		cursor: pointer;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		font-size: 12px;
 
-				// text settings
-				color: $text;
+		&:hover {
+			background: var(--adm-surface);
+			color: var(--adm-text);
+		}
 
-				// look so clickable
-				cursor: pointer;
+		&.danger:hover {
+			background: rgba(229, 103, 107, 0.15);
+			color: var(--adm-danger);
+		}
+	}
 
-				&:hover{
-					box-shadow: 0 0 0 3px rgba($primary, 0.10);
-				}
+	.input {
+		box-sizing: border-box;
+		width: 100%;
+		min-height: 24px;
+		padding: 3px 8px;
+		border: 1px solid var(--adm-line);
+		border-radius: 4px;
+		background: var(--adm-bg-deep);
+		color: var(--adm-text);
+		font: var(--adm-font);
 
-			}// .btn
+		&::placeholder {
+			color: var(--adm-text-faint);
+		}
 
-		}// .actions
+		&:focus {
+			outline: none;
+			border-color: var(--adm-accent);
+			box-shadow: 0 0 0 2px var(--adm-accent-soft);
+		}
 
-	}// .topbar
+		&:disabled {
+			color: var(--adm-text-faint);
+			background: var(--adm-surface-2);
+		}
+	}
 
+	/* a 30px toolbar strip at the top/bottom of a window, Mozart's bar */
+	.adm-bar {
+		box-sizing: border-box;
+		flex: 0 0 auto;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 30px;
+		padding: 3px 6px;
+		background: var(--adm-surface);
+	}
 
-	// main content area
-	.main{
+	/* push the rest of a bar to the right */
+	.adm-gap {
+		flex: 1 1 auto;
+	}
 
-		// box settings
-		height: calc(100vh - 56px);
-		overflow: hidden;
-		padding: 14px 16px;
+	/* "nothing selected" style messages */
+	.adm-empty {
+		padding: 16px;
+		color: var(--adm-text-faint);
+	}
 
-	}// .main
+	/* inline notices */
+	.notice {
+		flex: 0 0 auto;
+		padding: 4px 10px;
+		font-size: 12px;
 
-	// notification toast
-	.toast{
+		&.ok {
+			background: rgba(60, 207, 142, 0.12);
+			color: var(--adm-ok);
+		}
 
-		// position
-		position: fixed;
-		right: 16px;
-		bottom: 16px;
+		&.error {
+			background: rgba(229, 103, 107, 0.14);
+			color: var(--adm-danger);
+		}
+	}
 
-		// box settings
-		background: rgba(16, 24, 40, 0.90);
-		padding: 10px 12px;
-		border-radius: 12px;
-		max-width: 360px;
+	.dirty {
+		color: #e8b34a;
+		white-space: nowrap;
+	}
 
-		// text settings
-		color: #fff;
-
-	}// .toast
-
-}// .admin-shell
+	/* dark scrollbars */
+	* {
+		scrollbar-width: thin;
+		scrollbar-color: #4a4a58 transparent;
+	}
+}
 
 </style>

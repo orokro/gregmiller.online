@@ -657,96 +657,103 @@ onBeforeUnmount(() => {
 <style lang="scss" scoped>
 
 	.tiptap-wrap{
-
 		display: flex;
 		flex-direction: column;
 
 		// fill whatever parent height you give this component
 		height: 100%;
-
-		padding-right: 4px;
-		background: #fff;
-
+		background: var(--adm-bg);
 	}// .tiptap-wrap
 
+	// formatting buttons (a Mozart-style toolbar strip)
 	.toolbar{
-
 		flex: 0 0 auto;
-
 		display: flex;
 		flex-wrap: wrap;
-		gap: 6px;
+		gap: 2px;
 		align-items: center;
-
-		padding: 6px 8px;
-
-		border-bottom: 1px solid rgba(0,0,0,0.15);
-		background: #fff;
+		padding: 3px 6px;
+		background: var(--adm-surface);
+		border-bottom: 1px solid #26262C;
 
 		.heading{
-			padding: 4px 6px;
+			height: 22px;
+			margin-right: 4px;
+			padding: 0 4px;
+			border: 1px solid var(--adm-line);
+			border-radius: 4px;
+			background: var(--adm-bg-deep);
+			color: var(--adm-text);
+			font: var(--adm-font);
 		}
 
 		.btn{
-			padding: 4px 8px;
-			border: 1px solid rgba(0,0,0,0.15);
-			background: rgba(255,255,255,0.75);
-			border-radius: 6px;
+			height: 22px;
+			min-width: 22px;
+			padding: 0 6px;
+			border: 0;
+			border-radius: 4px;
+			background: transparent;
+			color: #b4b4c0;
+			font: var(--adm-font);
 			cursor: pointer;
 
+			&:hover:not(:disabled){
+				background: #3a3a46;
+				color: var(--adm-text);
+			}
+
 			&.active{
-				border-color: rgba(0,0,0,0.35);
-				background: rgba(255,255,255,1);
+				background: var(--adm-accent-soft);
+				color: var(--adm-accent-hi);
 			}
 
 			&:disabled{
-				opacity: 0.4;
+				opacity: 0.3;
 				cursor: default;
 			}
 		}
 
 		.sep{
 			width: 1px;
-			height: 18px;
-			background: rgba(0,0,0,0.15);
+			height: 16px;
+			background: var(--adm-line);
 			margin: 0 4px;
 		}
-
 	}// .toolbar
 
 	.tiptap-body {
-
 		flex: 1 1 auto;
 		min-height: 0; // IMPORTANT so the child can actually shrink and scroll
-
 		overflow-y: auto;
-		background: #fff;
-		border: 2px solid black;
-		box-sizing: border-box;
+		background: var(--adm-bg-deep);
+		color: var(--adm-text);
 
 		:deep(.ProseMirror){
-
 			// Fill scroll area, but don't expand page
 			min-height: 100%;
-			padding: 0.75rem 0.75rem;
-
+			max-width: 860px;
+			margin: 0 auto;
+			padding: 12px 20px 40px;
 			outline: none;
 			cursor: text;
 
-			// Kill border/rounding since it's container-based now
-			border: 0;
-			border-radius: 0;
-
-			background: #fff;
-
+			font-size: 14px;
+			line-height: 1.6;
+			user-select: text;
 		}// .ProseMirror
-
-		:deep(.ProseMirror:focus){
-			border-color: rgba(0,0,0,0.35);
-		}
 
 		:deep(p){
 			margin: 0.75rem 0;
+		}
+
+		:deep(h2), :deep(h3){
+			color: #fff;
+			margin: 1.4rem 0 0.6rem;
+		}
+
+		:deep(a){
+			color: var(--adm-accent-hi);
 		}
 
 		:deep(img){
@@ -756,11 +763,36 @@ onBeforeUnmount(() => {
 			margin: 1rem auto;
 		}
 
+		:deep(img.ProseMirror-selectednode),
+		:deep(.ProseMirror-selectednode){
+			outline: 2px solid var(--adm-accent);
+		}
+
 		:deep(blockquote){
 			margin: 1rem 0;
-			padding: 0.75rem 1rem;
-			border-left: 4px solid rgba(0,0,0,0.15);
-			background: rgba(0,0,0,0.03);
+			padding: 0.5rem 1rem;
+			border-left: 3px solid var(--adm-accent);
+			background: var(--adm-surface-2);
+		}
+
+		:deep(hr){
+			border: 0;
+			border-top: 1px solid var(--adm-line);
+			margin: 1.5rem 0;
+		}
+
+		:deep(table){
+			border-collapse: collapse;
+			margin: 1rem 0;
+
+			td, th {
+				border: 1px solid var(--adm-line);
+				padding: 4px 8px;
+			}
+
+			th {
+				background: var(--adm-surface-2);
+			}
 		}
 
 		:deep(iframe),
@@ -770,7 +802,6 @@ onBeforeUnmount(() => {
 			display: block;
 			margin: 1rem auto;
 		}
-
 	}// .tiptap-body
 
 </style>

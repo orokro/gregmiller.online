@@ -36,6 +36,26 @@ function slugify(s) {
 
 
 /**
+ * JSON.stringify with object keys sorted, so two equal objects always give the
+ * same string (the rich editor doesn't keep the server's key order)
+ *
+ * @param {*} value - JSON-safe value
+ * @returns {string}
+ */
+function canonicalStringify(value) {
+	return JSON.stringify(value, (key, v) => {
+		if (v && typeof v === 'object' && !Array.isArray(v)) {
+			const sorted = {};
+			for (const k of Object.keys(v).sort())
+				sorted[k] = v[k];
+			return sorted;
+		}
+		return v;
+	});
+}
+
+
+/**
  * Build the posts part of the store
  *
  * @returns {Object} posts state & actions
@@ -123,7 +143,7 @@ function createPostsStore() {
 	 */
 	function snapshot() {
 		try {
-			return draft.value ? JSON.stringify(computeDraftPayload()) : '';
+			return draft.value ? canonicalStringify(computeDraftPayload()) : '';
 		} catch {
 			return '';
 		}

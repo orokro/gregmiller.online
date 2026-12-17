@@ -48,7 +48,7 @@ async function login() {
 
 	<div class="card">
 
-		<h1>Admin Login</h1>
+		<h1><span class="mark">GM</span> Admin Login</h1>
 
 		<form @submit.prevent="login">
 			<label>
@@ -75,6 +75,25 @@ async function login() {
 
 // main card
 .card{
+
+	// centred on the dark admin backdrop
+	box-sizing: border-box;
+	width: min(340px, 90vw);
+	margin: 18vh auto 0;
+
+	* {
+		box-sizing: border-box;
+	}
+
+	.mark {
+		padding: 0 5px;
+		border-radius: 3px;
+		background: #00978E;
+		color: #fff;
+		font-size: 13px;
+		vertical-align: 2px;
+	}
+
 
 	// box settings
 	background: rgba(255,255,255,0.06);
@@ -121,7 +140,7 @@ async function login() {
 		padding: 10px 12px;
 		border-radius: 10px;
 		border: 0;
-		background: rgba(255,255,255,0.16);
+		background: #00978E;
 
 		// text settings
 		color: rgba(255,255,255,0.92);
