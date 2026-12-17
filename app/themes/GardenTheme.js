@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { GardenSystem } from './includes/Garden/GardenSystem';
 import { RegionLightRig } from './includes/RegionLightRig';
 import { Post } from './includes/PostFX.js';
+import { tuneLook } from './includes/MaterialLook.js';
 
 const SETTINGS_KEY = 'gm-garden-settings';
 
@@ -29,16 +30,16 @@ const GARDEN_ENV = 0.35;
 
 // per material: roughness (several models shipped glossy, e.g. dandelions at 0), and a
 // darker, less saturated look so nothing pops like plastic against the grass
-//   [name pattern, roughness, brightness, saturation]
+// (see includes/MaterialLook.js)
 const LOOK = [
-	[/dandilion_head|dandelion_head/i, 0.72, 0.66, 0.68],
-	[/leaf_material|stalk/i, 0.72, 0.68, 0.78],		// dandelion leaves / stalks
-	[/leaves/i, 0.72, 0.7, 0.72],						// fallen autumn leaves
-	[/stone|path/i, 0.88, 0.68, 0.8],
-	[/ground/i, 0.95, 0.85, 0.85],
-	[/shell/i, 0.42, 0.78, 0.82],
-	[/bly|butterfly|wing/i, 0.65, 0.85, 0.85],
-	[/material\.001/i, 0.55, 0.78, 0.82],				// snail body
+	[/dandilion_head|dandelion_head/i, { roughness: 0.72, tint: 0.66, saturation: 0.68 }],
+	[/leaf_material|stalk/i, { roughness: 0.72, tint: 0.68, saturation: 0.78 }],	// dandelion leaves / stalks
+	[/leaves/i, { roughness: 0.72, tint: 0.7, saturation: 0.72 }],					// fallen autumn leaves
+	[/stone|path/i, { roughness: 0.88, tint: 0.68, saturation: 0.8 }],
+	[/ground/i, { roughness: 0.95, tint: 0.85, saturation: 0.85 }],
+	[/shell/i, { roughness: 0.42, tint: 0.78, saturation: 0.82 }],
+	[/bly|butterfly|wing/i, { roughness: 0.65, tint: 0.85, saturation: 0.85 }],
+	[/material\.001/i, { roughness: 0.55, tint: 0.78, saturation: 0.82 }],			// snail body
 ];
 
 export class GardenTheme {
@@ -51,26 +52,33 @@ export class GardenTheme {
 	static backgroundDepthParallax = true;
 
 	// static theme colors for UI elements
+	// static theme colors for UI elements: moss greens to match the graded lawn, corten
+	// rust for icons / accents, parchment rows
 	static themeColors = {
-		primaryColor: '#4da83bff',
-		secondaryColor: '#30a6aaff',
-		accentColor: '#b0ec6b',
-		bgAccent1: '#eaf8ffff',
-		bgAccent2: '#d9e3f0ff',
+		primaryColor: '#3e5a2b',		// frame, sidebar, link text, headings: moss
+		secondaryColor: '#9a5a2c',		// icons, search text: corten rust
+		accentColor: '#b9c77a',
+		bgAccent1: '#eef0e2',			// link rows
+		bgAccent2: '#dde2cc',			// search, panels
+		textColor: '#2e3424',
+		hoverColor: '#ffffff',
+		scrollColor: '#ffffff',
 		colorScroll: '#ffffff',
-		fallbackBg: '#eaf8ff',
+		fallbackBg: '#2c3b22',
 	};
 
 	static themeStyles = {
-		contentFrameShadow: 'inset 0px 0px 20px 5px rgba(0, 0, 0, 0.3)',
-		contentHeaderBGColor: 'rgba(255, 255, 255, 0.5)',
-		contentBoxBGColor: 'rgba(255, 255, 255, 0.5)',
-		contentHeaderTextColor: '#30a6aaff',
+		contentFrameShadow: 'inset 0px 0px 20px 5px rgba(0, 0, 0, 0.45)',
+		contentHeaderBGColor: 'rgba(240, 242, 230, 0.6)',
+		contentBoxBGColor: 'rgba(240, 242, 230, 0.55)',
+		contentHeaderTextColor: '#3e5a2b',
 		contentBoxBGBlur: '5px',
-		tagBoxColor: '#83da4aff',
+		tagBoxColor: '#5f7d38',
 		tagBoxHoverColor: '#FFFFFF',
 		tagTextColor: '#FFFFFF',
-		tagTextHoverColor: '#83da4aff',
+		tagTextHoverColor: '#5f7d38',
+		sidebarCategoryColor: '#4a5238',
+		searchIconColor: '#9a5a2c',
 	};
 
 	constructor() {
@@ -269,7 +277,7 @@ export class GardenTheme {
 		if (manager.currentTheme !== this)
 			return;
 
-		assets.forEach(a => tuneMaterials(a));
+		assets.forEach(a => tuneLook(a, LOOK, { envMapIntensity: GARDEN_ENV }));
 
 		this.models = {
 			block: assets[0],
@@ -471,60 +479,6 @@ export class GardenTheme {
 
 	onResize() {}
 	onScroll() {}
-}
-
-
-/**
- * Gives the garden models believable roughness, and turns their blended alpha into
- * alpha-tested cutouts (no sorting problems, and the shadows get the leaf shapes).
- *
- * @param {THREE.Object3D} root
- */
-function tuneMaterials(root) {
-	root?.traverse?.((o) => {
-		if (!o.isMesh) return;
-		for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-			if (!m || m.userData.gardenTuned) continue;
-			m.userData.gardenTuned = true;
-			const look = LOOK.find(([re]) => re.test(m.name || ''));
-			if (look) {
-				const [, rough, bright, sat] = look;
-				if (m.roughness !== undefined) {
-					m.roughness = Math.max(m.roughness, rough);
-					m.metalness = 0;
-				}
-				if (m.color) m.color.multiplyScalar(bright);
-				desaturate(m, sat);
-			}
-			if (m.envMapIntensity !== undefined) m.envMapIntensity = GARDEN_ENV;
-			if (m.transparent && m.map) {
-				m.transparent = false;
-				m.alphaTest = 0.45;
-				m.depthWrite = true;
-			}
-			m.needsUpdate = true;
-		}
-	});
-}
-
-
-/**
- * Pulls a material's colour (texture included) towards grey.
- *
- * @param {THREE.Material} m
- * @param {number} sat - 1 = unchanged, 0 = grey
- */
-function desaturate(m, sat) {
-	if (sat >= 0.999) return;
-	const k = sat.toFixed(3);
-	m.onBeforeCompile = (shader) => {
-		shader.fragmentShader = shader.fragmentShader.replace(
-			'#include <map_fragment>',
-			`#include <map_fragment>
-			diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))), diffuseColor.rgb, ${k});`
-		);
-	};
-	m.customProgramCacheKey = () => `garden-sat-${k}`;
 }
 
 

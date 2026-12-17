@@ -11,6 +11,31 @@ import { ThreeManager } from '../utils/ThreeManager';
 import { LilyGroup } from './includes/LilyGroup';
 import { PondElements } from './includes/PondElements';
 import { RegionLightRig } from './includes/RegionLightRig';
+import { PondFloor } from './includes/PondFloor';
+import { Post } from './includes/PostFX.js';
+import { tuneLook, applyLookShaders } from './includes/MaterialLook.js';
+
+const SETTINGS_KEY = 'gm-koi-settings';
+
+// colour grade (post pipeline): clear, slightly cool water, warm sun glints
+const GRADE = {
+	exposure: 0.95,
+	bloom: 0.18,
+	bloomThreshold: 1.3,
+	saturation: 0.9,
+	lift: [0.0, 0.006, 0.01],
+	gain: [0.99, 1.0, 1.0],
+	vignette: 0.34,
+	grain: 0.012,
+};
+
+// calmer, wetter model materials (see includes/MaterialLook.js)
+const LOOK = [
+	[/lillyflower/i, { roughness: 0.55, tint: 0.85, saturation: 0.85 }],
+	[/lilypad/i, { roughness: 0.45, tint: [0.62, 0.7, 0.58], saturation: 0.8 }],
+	[/default/i, { roughness: 0.85, tint: 0.72, saturation: 0.6 }],		// pond rocks
+];
+const POND_ENV = 0.35;
 
 // our app
 import { KoiSystem } from './includes/KoiSystem';
@@ -21,6 +46,10 @@ export class KoiPondTheme {
 
 	// whether to show side items (decorations on the left/right of the content)
 	static showSideItems = false;
+
+	// the pond floor sits at real depth (parallax) under the water, so things lying on it
+	// (pebbles, eelgrass, leaves) stay put on it
+	static backgroundDepthParallax = true;
 
 	// static theme colors for UI elements, etc. (not used by theme code directly)
 	static themeColors = {
@@ -70,6 +99,9 @@ export class KoiPondTheme {
 		// store our extra models on this
 		this.models = {};
 
+		// console settings ('koi' command)
+		this.settings = KoiPondTheme.loadSettings();
+
 		// build our materials once on load
 		this.buildMaterials();
 
@@ -117,7 +149,7 @@ export class KoiPondTheme {
 				waterColor: { value: new THREE.Color(0x88AAAA) },
 				blendDepth: { value: 30.0 },
 				rimUV: { value: new THREE.Vector2(0.002, 0.002) },	// wet-rim radius in screen UV (set per render)
-				rimStrength: { value: 0.85 },
+				rimStrength: { value: 0.5 },
 				tDepth: { value: null },
 				tDiffuse: { value: null },
 				cameraNear: { value: 0.1 },
@@ -141,8 +173,16 @@ export class KoiPondTheme {
 				isOrtho: { value: 0.0 },
 				envMap: { value: null },
 				envMapIntensity: { value: 0.1 },
-				sunColor: { value: new THREE.Color(0xAAAAAA) },
-									},
+				sunColor: { value: new THREE.Color(1.0, 0.93, 0.8).multiplyScalar(2.2) },
+				sunDirection: { value: new THREE.Vector3(-0.45, 0.55, 0.7).normalize() },
+
+				// light absorbed per px of water (red goes first), and the colour deep water turns
+				absorb: { value: new THREE.Vector3(0.0105, 0.0052, 0.0062) },
+				deepColor: { value: new THREE.Color(0.012, 0.055, 0.05) },
+				skyColor: { value: new THREE.Color(0.55, 0.68, 0.76) },
+				causticScale: { value: 1 / 75 },
+				causticStrength: { value: 1.8 },
+			},
 			vertexShader,
 			fragmentShader,
 			transparent: true,
@@ -169,7 +209,8 @@ export class KoiPondTheme {
 	 */
 	buildThemeLighting(manager) {
 
-		// set our environment map for this theme
+		// set our environment map for this theme (the pond's own models only take a little
+		// of it, see POND_ENV; the glass titles keep it all)
 		manager.setEnvironmentTexture('/env/brown_photostudio_02_1k.hdr', 0.65);
 
 		// enable or disable the mouse-light feature
@@ -181,11 +222,22 @@ export class KoiPondTheme {
 		manager.renderer.toneMappingExposure = 1.0;
 
 		// key + rim lights that follow the region being rendered (see RegionLightRig)
+		// warm sun from the upper left (matches the water's sun glints), cooler, softer rims
 		this.lightRig = new RegionLightRig(manager, {
-			keyIntensity: 3.0,
-			keyOffset: new THREE.Vector3(200, 100, 500),
+			keyIntensity: 3.2,
+			keyOffset: new THREE.Vector3(-380, 470, 600),
 			rimLights: true,
+			rimIntensity: 2200,
+			radius: 3,
 		});
+		this.lightRig.key.color.set(0xfff0d8);
+		this.lightRig.rimL?.color.set(0xbfe3ff);
+		this.lightRig.rimR?.color.set(0xbfe3ff);
+
+		// sky fill from above, dark water-green from below
+		this.sky = new THREE.HemisphereLight(0xcfe6ff, 0x1d3a33, 0.7);
+		this.sky.position.set(0, 0, 1);
+		manager.scene.add(this.sky);
 
 		// Ensure renderer settings are correct
 		manager.renderer.shadowMap.enabled = true;
@@ -233,6 +285,9 @@ export class KoiPondTheme {
 		const pad = 400;
 		this.waterPlane.scale.set(data.rect.width + pad * 2, data.rect.height + pad * 2, 1);
 		this.waterPlane.position.set(0, 0, -70);
+
+		// the floor gets the same footprint
+		this.pondFloor?.build(data.rect.width + pad * 2, data.rect.height + pad * 2);
 	}
 
 
@@ -252,6 +307,10 @@ export class KoiPondTheme {
 
 		// set up our lighting
 		this.buildThemeLighting(manager);
+
+		// colour grade / tilt-shift pipeline (renderRegion)
+		this.post = new Post(manager.renderer);
+		this._applyGrade();
 
 		// scene pre-pass target for the water (depth for foam + color for fake refraction);
 		// created/sized in prepareView to match whatever region is being rendered
@@ -276,6 +335,22 @@ export class KoiPondTheme {
 		if (this.lightRig) {
 			this.lightRig.destroy(manager);
 			this.lightRig = null;
+		}
+		if (this.sky) {
+			manager.scene.remove(this.sky);
+			this.sky.dispose();
+			this.sky = null;
+		}
+
+		// post pipeline + pond floor
+		if (this.post) {
+			const post = this.post;
+			this.post = null;
+			post.dispose();
+		}
+		if (this.pondFloor) {
+			this.pondFloor.destroy();
+			this.pondFloor = null;
 		}
 
 		// dispose the water pre-pass target
@@ -334,11 +409,19 @@ export class KoiPondTheme {
 	async _loadModels(manager) {
 
 		// load the GLB model using our ThreeManager's asset loading system, which will cache it for future use and ensure it's loaded before we try to build boxes with it
-		const [lilyPad, lilyFlower, pondRock] = await manager.assetsReady([
+		const [lilyPad, lilyFlower, pondRock, leaves] = await manager.assetsReady([
 			'/models/Lily_Pad.glb',
 			'/models/Lily_Flower.glb',
 			'/models/Pond_Rock.glb',
+			'/models/Leaves.glb',
 		]);
+
+		// theme switched away while loading
+		if (manager.currentTheme !== this)
+			return;
+
+		// calmer, less plastic materials
+		[lilyPad, lilyFlower, pondRock].forEach(m => tuneLook(m, LOOK, { envMapIntensity: POND_ENV }));
 
 		// if we got nothing, GTFO
 		if (!lilyPad || !lilyFlower || !pondRock) {
@@ -368,6 +451,12 @@ export class KoiPondTheme {
 		// initialize our pond elements on the sides
 		const empties = manager.getRegisteredElementByName('app-cover-bg').empties;
 		this.pondElements = new PondElements(empties, this.models.pond_rock, this.models.lily_flower, "rocks");
+
+		applyLookShaders(empties.center);
+
+		// pebbles, eelgrass and sunken leaves on the bottom
+		this.pondFloor = new PondFloor({ leafScene: leaves, seed: 'koi_pond_floor' });
+		empties.center.add(this.pondFloor);
 
 		// init our fish
 		this.koiSystem = new KoiSystem(manager);
@@ -402,6 +491,7 @@ export class KoiPondTheme {
 
 	 	// ensure it's added to the scene (in case it was removed by manager cleanup during rebuild)
 	 	data.empties.center.add(data.lilyGroup);
+		applyLookShaders(data.lilyGroup);
 
 	 	return true;
 	 }
@@ -437,6 +527,7 @@ export class KoiPondTheme {
 
 		// ensure it's added to the scene (in case it was removed by manager cleanup during rebuild)
 		data.empties.center.add(data.lilyGroup);
+		applyLookShaders(data.lilyGroup);
 
 		// // Resize the center cube to match the div size
 		// const cube = data.empties.center.getObjectByName("debug_cube");
@@ -541,6 +632,9 @@ export class KoiPondTheme {
 
 		if (this.koiSystem)
 			this.koiSystem.update(time);
+
+		if (this.pondFloor)
+			this.pondFloor.update(time / 1000);
 	}
 
 
@@ -585,6 +679,7 @@ export class KoiPondTheme {
 		if (!this.sceneTarget) {
 			this.sceneTarget = new THREE.WebGLRenderTarget(w, h, {
 				format: THREE.RGBAFormat,
+				type: THREE.HalfFloatType,		// linear HDR: 8-bit bands badly in the deep water
 				samples: lite ? 0 : 4,
 			});
 			this.sceneTarget.depthTexture = new THREE.DepthTexture(w, h);
@@ -604,7 +699,82 @@ export class KoiPondTheme {
 	 * @returns {THREE.WebGLRenderTarget[]}
 	 */
 	getPrewarmTargets(manager) {
-		return this.waterPlane ? [this._ensureSceneTarget(manager)] : [];
+		const t = this.waterPlane ? [this._ensureSceneTarget(manager)] : [];
+		if (this.post && this.settings.grade) t.push(this.post.rtScene);
+		return t;
+	}
+
+
+	/**
+	 * Saved console settings ('koi' command).
+	 */
+	static loadSettings() {
+		const def = { grade: true, tilt: false };
+		try { return { ...def, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; }
+		catch { return def; }
+	}
+
+
+	/**
+	 * Changes a console setting and saves it.
+	 *
+	 * @param {string} key - grade | tilt
+	 * @param {*} value
+	 */
+	setOption(key, value) {
+		this.settings[key] = value;
+		try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch { }
+		if (this.post) this._applyGrade();
+		this.manager?.requestRender(true);
+	}
+
+
+	describe() {
+		return `Koi pond theme. Colour grade ${this.settings.grade ? 'ON' : 'OFF'}, tilt-shift ${this.settings.tilt ? 'ON' : 'OFF'}.`;
+	}
+
+
+	/**
+	 * Sets the post pipeline's colour grade (and tilt-shift, off by default).
+	 */
+	_applyGrade() {
+		const u = this.post.compMat.uniforms;
+		u.exposure.value = GRADE.exposure;
+		u.bloomStrength.value = GRADE.bloom;
+		u.bloomThreshold.value = GRADE.bloomThreshold;
+		u.saturation.value = GRADE.saturation;
+		u.lift.value.set(...GRADE.lift);
+		u.gain.value.set(...GRADE.gain);
+		u.vignette.value = GRADE.vignette + (this.settings.tilt ? 0.12 : 0);
+		u.grain.value = GRADE.grain;
+		u.tilt.value = this.settings.tilt ? 1 : 0;
+	}
+
+
+	/**
+	 * Renders a region through the colour-grade pipeline (or plainly, with the grade off).
+	 */
+	renderRegion(manager, view) {
+
+		if (!this.post || !this.settings.grade) {
+			manager.renderer.render(manager.scene, manager.camera);
+			return;
+		}
+
+		const r = view.region;
+		let screen = { centerV: 0.5, scaleV: 1, on: false };
+
+		// vignette / tilt-shift only on the live strip, anchored to the screen
+		if (view.perspective && r.h > 0) {
+			const v = manager._getView();
+			const centerY = v.top + v.height / 2;
+			screen = {
+				centerV: 1 - (centerY - r.y) / r.h,
+				scaleV: v.height / r.h,
+				on: true,
+			};
+		}
+		this.post.render(manager.scene, manager.camera, performance.now() / 1000, screen);
 	}
 
 
@@ -712,6 +882,35 @@ const fragmentShader = `
 	uniform float envMapIntensity;
 	uniform vec3 sunColor;
 	uniform vec3 sunDirection;
+	uniform vec3 absorb;
+	uniform vec3 deepColor;
+	uniform vec3 skyColor;
+	uniform float causticScale;
+	uniform float causticStrength;
+
+	// caustics: bright edges of two drifting Voronoi layers
+	vec2 cHash(vec2 p) {
+		p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+		return fract(sin(p) * 43758.5453);
+	}
+	float voroEdge(vec2 p, float t) {
+		vec2 i = floor(p), f = fract(p);
+		float d1 = 8.0, d2 = 8.0;
+		for (int y = -1; y <= 1; y++)
+		for (int x = -1; x <= 1; x++) {
+			vec2 g = vec2(float(x), float(y));
+			vec2 o = cHash(i + g);
+			o = 0.5 + 0.42 * sin(t + 6.2831 * o);
+			float d = length(g + o - f);
+			if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+		}
+		return d2 - d1;
+	}
+	float caustic(vec2 p, float t) {
+		float a = voroEdge(p, t);
+		float b = voroEdge(p * 1.7 + vec2(3.1, 7.7), t * 1.3 + 2.0);
+		return exp(-a * 9.0) * 0.75 + exp(-b * 11.0) * 0.45;
+	}
 
 	// Equirectangular mapping function
 	vec2 equirectUv(vec3 v) {
@@ -840,7 +1039,7 @@ const fragmentShader = `
 
 		// Specular (Sun)
 		vec3 halfDir = normalize(sunDirection + worldViewDir);
-		float spec = pow(max(dot(worldNormal, halfDir), 0.0), 64.0); // Softer specular
+		float spec = pow(max(dot(worldNormal, halfDir), 0.0), 420.0);	// tight sun reflection
 		vec3 specular = sunColor * spec;
 
 		// Environment Reflection (Equirectangular)
@@ -852,19 +1051,32 @@ const fragmentShader = `
 
 		vec3 reflection = texture2D(envMap, envUv).rgb * envMapIntensity;
 
-		// Mix final color
-		// Darken base water slightly for better contrast with foam/spec
-		vec3 baseWater = mix(sceneColor * waterColor * 1.2, waterColor * 0.8, 0.6);
+		// What's under the water: caustics on it (stronger in the shallows), then light
+		// absorbed on the way through (red first), fading into the deep-water colour
+		float d = max(depthDiff, 0.0);
+		// sunlight goes down to it and back up again, so roughly twice the depth
+		vec3 trans = exp(-absorb * d * 1.9);
+		vec2 cp = (wavePos + normal.xy * d * 0.8) * causticScale;
+		float ca = caustic(cp, time * 0.0006) * smoothstep(4.0, 40.0, d);
+		// multiplied light on what's there, plus a little added light so they still show on
+		// the dark algae-covered floor
+		vec3 lit = sceneColor * (1.0 + ca * causticStrength * (0.4 + 0.6 * trans.g))
+			+ vec3(0.9, 1.0, 0.85) * ca * causticStrength * 0.05;
+		vec3 baseWater = lit * trans + deepColor * (1.0 - trans);
 
-		// Apply reflection based on fresnel
-		vec3 finalColor = mix(baseWater, reflection, fresnel * 0.9 + 0.05);
+		// sky / env reflection, mostly at grazing angles
+		reflection = mix(skyColor * 0.35, reflection, 0.4);
+		vec3 finalColor = mix(baseWater, reflection, fresnel * 0.8 + 0.03);
 
 		// Add foam
-		finalColor = mix(finalColor, foamColor, foam);
+		finalColor = mix(finalColor, foamColor * 0.75, foam * 0.85);
 
-		// Add specular
-		finalColor += specular;
+		// sun glints: a soft sheen plus sharp sparkles where the waves face the sun
+		float glint = pow(max(dot(worldNormal, halfDir), 0.0), 900.0);
+		finalColor += specular * 0.18 + sunColor * glint * 3.0;
 
-		gl_FragColor = vec4(finalColor, 0.92);
+		gl_FragColor = vec4(finalColor, 1.0);
+		#include <tonemapping_fragment>
+		#include <colorspace_fragment>
 	}
 `;

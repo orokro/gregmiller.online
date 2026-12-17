@@ -253,6 +253,15 @@ const HELP = {
 		params: [['grade [true|false]', 'colour grade (bloom, levels, vignette); toggles with no value'], ['tilt [true|false]', 'tilt-shift miniature blur (needs the grade on); toggles with no value']],
 		examples: [['garden', 'status'], ['garden grade false', 'plain render, to compare'], ['garden tilt', 'toggle tilt-shift']],
 	},
+
+	// koi pond
+	koi: {
+		group: 'Koi pond theme', args: '[option] [value]',
+		desc: 'Koi Pond Theme settings (only while it is active); status with no option.',
+		details: ['Settings are saved in this browser and kept between visits.'],
+		params: [['grade [true|false]', 'colour grade (bloom, grade, vignette); toggles with no value'], ['tilt [true|false]', 'tilt-shift miniature blur (needs the grade on); toggles with no value']],
+		examples: [['koi', 'status'], ['koi grade false', 'plain render, to compare'], ['koi tilt', 'toggle tilt-shift']],
+	},
 };
 
 /**
@@ -300,6 +309,39 @@ const logHelpFor = (name) => {
 		log('Examples:');
 		for (const [e, d] of h.examples) log(`  ${e.padEnd(w)}${d}`);
 	}
+};
+
+/**
+ * Shared `grade` / `tilt` options for themes with the post pipeline (garden, koi).
+ *
+ * @param {string} cls - theme class name
+ * @param {string} cmd - console command name
+ * @param {string} label - theme name for messages
+ * @param {Array} args - parsed arguments
+ */
+const themeOptions = async (cls, cmd, label, args) => {
+	const manager = await getThree();
+	const theme = manager && manager.currentTheme;
+	if (!theme || theme.constructor.name !== cls || typeof theme.setOption !== 'function') {
+		log(`The ${cmd} command only works while the ${label} Theme is active.`);
+		return;
+	}
+	const usage = `Usage: ${cmd} grade [true|false]   ${cmd} tilt [true|false]`;
+	if (!args.length) {
+		log(theme.describe());
+		log(usage);
+		return;
+	}
+	const sub = String(args[0]).toLowerCase();
+	const labels = { grade: 'Colour grade', tilt: 'Tilt-shift' };
+	if (labels[sub]) {
+		const v = (args[1] === true || args[1] === false) ? args[1] : !theme.settings[sub];
+		theme.setOption(sub, v);
+		log(`${labels[sub]} ${v ? 'ON' : 'OFF'}.`);
+		if (sub === 'tilt' && v && !theme.settings.grade) log(`(Tilt-shift needs the grade on: ${cmd} grade true)`);
+		return;
+	}
+	log(`Unknown ${cmd} option "${sub}". ${usage}`);
 };
 
 const commands = computed(() => {
@@ -797,30 +839,9 @@ const commands = computed(() => {
 		}
 	},
 
-	garden: async (...args) => {
-		const manager = await getThree();
-		const theme = manager && manager.currentTheme;
-		if (!theme || theme.constructor.name !== 'GardenTheme' || typeof theme.setOption !== 'function') {
-			log('The garden command only works while the Garden Theme is active.');
-			return;
-		}
-		const usage = 'Usage: garden grade [true|false]   garden tilt [true|false]';
-		if (!args.length) {
-			log(theme.describe());
-			log(usage);
-			return;
-		}
-		const sub = String(args[0]).toLowerCase();
-		const labels = { grade: 'Colour grade', tilt: 'Tilt-shift' };
-		if (labels[sub]) {
-			const v = (args[1] === true || args[1] === false) ? args[1] : !theme.settings[sub];
-			theme.setOption(sub, v);
-			log(`${labels[sub]} ${v ? 'ON' : 'OFF'}.`);
-			if (sub === 'tilt' && v && !theme.settings.grade) log('(Tilt-shift needs the grade on: garden grade true)');
-			return;
-		}
-		log(`Unknown garden option "${sub}". ${usage}`);
-	},
+	garden: (...args) => themeOptions('GardenTheme', 'garden', 'Garden', args),
+
+	koi: (...args) => themeOptions('KoiPondTheme', 'koi', 'Koi Pond', args),
 
 	cls: () => {
 		clearLog();
