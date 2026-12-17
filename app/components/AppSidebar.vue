@@ -38,7 +38,6 @@ import IcoUrbEx from './Link_Icons/IcoUrbEx.vue';
 import IcoUrbExArticles from './Link_Icons/IcoUrbExArticles.vue';
 
 // composables
-const { data: categories } = await useFetch('/api/categories');
 const { toggle, isOpen, close } = useHamburger();
 const { searchQuery, searchResults, resultsFound, searchActive } = useSearch();
 
@@ -68,6 +67,17 @@ const sideBarWidth = computed(() => {
 	}
 	return '260px';
 });
+
+/*
+	Keep this await LAST in setup.
+
+	On the server, Vue skips watchers created in setup (nothing unmounts there to stop
+	them) - but only up to the first `await`. A watcher created after an await is real,
+	and since `isOpen` is a module-level ref shared by every request, each page render
+	used to add a permanent watcher holding that whole request in memory (~0.25-0.7 MB
+	per page view, which crashed the server every day or two). So: watchers above, await here.
+*/
+const { data: categories } = await useFetch('/api/categories');
 
 </script>
 <template>
