@@ -1,12 +1,12 @@
 /*
-	post.js
-	-------
+	PostFX.js
+	---------
 
-	(City theme copy of city/src/post.js, with screen-anchored tilt-shift/vignette for the
-	site's live strip, output to the bound target, and dispose().)
+	Shared post pipeline for themes that render their regions themselves (renderRegion):
+	City and Garden. (Started as the city demo's post.js; this version adds screen-anchored
+	tilt-shift/vignette for the site's live strip, outputs to the bound target, and dispose().)
 
-	Small hand-rolled post pipeline (cheaper than EffectComposer, and it does exactly what
-	the city needs):
+	Small hand-rolled post pipeline (cheaper than EffectComposer):
 
 	  scene -> HDR target (MSAA)
 	  bloom:  bright-pass + downsample to 1/2, then 1/4, 1/8, 1/16 (dual-filter downsample),
@@ -104,8 +104,6 @@ const COMPOSITE = /* glsl */`
 	uniform float tilt;			// 0 = off
 	uniform float tiltFocus;	// half-height of the sharp band (0..1 of screen)
 	uniform float tiltFeather;
-	uniform sampler2D tMask;	// things that float above the city stay sharp (r = 1)
-	uniform float useMask;
 	uniform float saturation;
 	uniform vec3 lift;
 	uniform vec3 gain;
@@ -142,7 +140,6 @@ const COMPOSITE = /* glsl */`
 		if (tilt * fx > 0.0) {
 			float d = abs(sy) * 2.0;
 			float m = smoothstep(tiltFocus, tiltFocus + tiltFeather, d) * tilt;
-			m *= 1.0 - useMask * texture2D(tMask, vUv).r;
 			col = mix(sharp, texture2D(tBlur, vUv).rgb, m);
 		}
 
@@ -190,12 +187,6 @@ export class Post {
 		this.tDown = Array.from({ length: 3 }, () => mk());			// tilt chain (1/2, 1/4, 1/8)
 		this.tUp = Array.from({ length: 2 }, () => mk());
 
-		// sharp mask (half res, 8-bit): what's on the mask layer, drawn plain white
-		this.rtMask = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
-		this.rtMask.texture.minFilter = this.rtMask.texture.magFilter = THREE.LinearFilter;
-		this.maskMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
-		this._black = new THREE.Color(0x000000);
-
 		const mat = (frag, uniforms) => new THREE.ShaderMaterial({
 			vertexShader: VERT, fragmentShader: frag, uniforms,
 			depthTest: false, depthWrite: false,
@@ -218,8 +209,6 @@ export class Post {
 			tilt: { value: 0.0 },
 			tiltFocus: { value: 0.22 },
 			tiltFeather: { value: 0.45 },
-			tMask: { value: this.rtMask.texture },
-			useMask: { value: 0 },
 			saturation: { value: 1.0 },
 			lift: { value: new THREE.Vector3(0, 0, 0) },
 			gain: { value: new THREE.Vector3(1, 1, 1) },
@@ -248,7 +237,6 @@ export class Post {
 		this.up.forEach((t, i) => t.setSize(...sz(i)));			// up[i] matches down[i]
 		this.tDown.forEach((t, i) => t.setSize(...sz(i)));
 		this.tUp.forEach((t, i) => t.setSize(...sz(i)));
-		this.rtMask.setSize(...sz(0));
 	}
 
 
@@ -288,9 +276,8 @@ export class Post {
 	 *        this render (v of its centre, its height as a fraction of the render), and whether
 	 *        screen-anchored effects (tilt-shift, vignette) apply at all (not for flat tiles or
 	 *        the underlay: they'd show seams)
-	 * @param {number} [maskLayer] - layer whose objects tilt-shift leaves sharp (-1 = none)
 	 */
-	render(scene, camera, time, screen = { centerV: 0.5, scaleV: 1, on: true }, maskLayer = -1) {
+	render(scene, camera, time, screen = { centerV: 0.5, scaleV: 1, on: true }) {
 
 		const r = this.renderer;
 		const out = r.getRenderTarget();
@@ -325,7 +312,6 @@ export class Post {
 			this._up(D[2], null, U[1], 0);
 			this._up(U[1], null, U[0], 0);
 			u.tBlur.value = U[0].texture;
-			u.useMask.value = maskLayer >= 0 ? this._renderMask(scene, camera, maskLayer) : 0;
 		}
 
 		u.time.value = time % 100;
@@ -334,40 +320,10 @@ export class Post {
 
 
 	/**
-	 * Draws the mask layer's objects in plain white into rtMask.
-	 *
-	 * @returns {number} 1 if anything is on that layer (else the mask is skipped)
-	 */
-	_renderMask(scene, camera, layer) {
-		let any = false;
-		scene.traverseVisible((o) => { if (!any && o.isMesh && o.layers.isEnabled(layer)) any = true; });
-		if (!any) return 0;
-
-		const r = this.renderer;
-		const layers = camera.layers.mask, bg = scene.background, ov = scene.overrideMaterial;
-		const clear = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha();
-		camera.layers.set(layer);
-		scene.background = null;
-		scene.overrideMaterial = this.maskMat;
-		r.setClearColor(this._black, 1);
-		r.setRenderTarget(this.rtMask);
-		r.clear();
-		r.render(scene, camera);
-		camera.layers.mask = layers;
-		scene.background = bg;
-		scene.overrideMaterial = ov;
-		r.setClearColor(clear, alpha);
-		return 1;
-	}
-
-
-	/**
 	 * Frees every render target and material.
 	 */
 	dispose() {
 		this.rtScene.dispose();
-		this.rtMask.dispose();
-		this.maskMat.dispose();
 		for (const t of [...this.down, ...this.up, ...this.tDown, ...this.tUp]) t.dispose();
 		this.downMat.dispose();
 		this.upMat.dispose();

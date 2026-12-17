@@ -299,7 +299,7 @@ const sideBarWidth = computed(() => {
 			// text styling
 			font-size: 1.2rem;
 			font-weight: bold;
-			color: #333;
+			color: var(--sidebar-category-color, #333);
 			text-transform: uppercase;
 			text-align: center;
 

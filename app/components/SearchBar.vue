@@ -91,10 +91,8 @@ const { searchQuery, searchActive } = useSearch();
 			opacity: 1;
 			transition: opacity 0.1s ease;
 
-			// ret heme
-			&:deep(svg, path, circle, rect, polygon) {
-				fill: var(--color-secondary);
-			}
+			// themed: the svg fills with currentColor
+			color: var(--search-icon-color, var(--color-primary));
 
 
 		}// .search-icon

@@ -1,7 +1,7 @@
 <script setup>
 
 // vue
-import { computed, ref, toRefs } from 'vue';
+import { computed, ref, toRefs, watch } from 'vue';
 
 // components
 import ContainerCustom3D from '../ContainerCustom3D.vue';
@@ -12,6 +12,8 @@ import * as THREE from 'three';
 // composables
 import { use3DLettering } from '@/composables/use3DLettering'; // Adjust path as needed
 import { useDeviceContext } from '@/composables/useDeviceContext';
+import { useTheming } from '@/composables/useTheming';
+import { useThree } from '@/composables/useThree';
 
 // define props
 const props = defineProps({
@@ -64,6 +66,12 @@ const props = defineProps({
 const { text } = toRefs(props);
 const { loadAndMeasureLetters, assembleTextGroup } = use3DLettering();
 const { has3DCapability } = useDeviceContext();
+const { use3DTitles } = useTheming();
+const { getThree } = useThree();
+
+// some themes (City) want plain DOM text instead of the 3D letters; the letters stay built
+// (theme switches don't rebuild custom boxes) and are just hidden
+const domTitle = computed(() => has3DCapability.value && !use3DTitles.value);
 
 // References
 const el = ref(null);
@@ -145,8 +153,15 @@ async function build(defaultBuild, customRoot, threeManager, rebuildCustom, setR
 	if (myId !== buildId || !customRoot.group.parent)
 		return;
 
-	// 3. Assemble Group
-	textGroup = assembleTextGroup(text.value, letterData, glassMaterial);
+	// 3. Assemble Group (with the theme's title material, if it has one; see
+	// ThreeManager.setTitleMaterial)
+	textGroup = assembleTextGroup(text.value, letterData, threeManager.titleMaterial || glassMaterial);
+	textGroup.traverse((child) => {
+		if (child.isMesh) {
+			child.userData.titleText = true;
+			child.userData.baseMaterial = glassMaterial;
+		}
+	});
 
 	// 4. Set Initial Rotation (From GmillerText: 90 deg on X)
 	textGroup.rotation.x = 90 * (Math.PI / 180);
@@ -162,7 +177,8 @@ async function build(defaultBuild, customRoot, threeManager, rebuildCustom, setR
 		applyTransform(textGroup, 800);
 	}
 
-	// 6. Add to Scene
+	// 6. Add to Scene (hidden while the theme wants DOM titles)
+	textGroup.visible = !domTitle.value;
 	const center = customRoot.empties.center;
 	center.add(textGroup);
 
@@ -219,6 +235,13 @@ function destroy(customRoot, threeManager) {
 }
 
 
+watch(domTitle, (dom) => {
+	if (!textGroup) return;
+	textGroup.visible = !dom;
+	getThree().then((mgr) => mgr?.requestRender(true));
+});
+
+
 function tick(root, LockManager, time) {
 	// Optional: Add floating animation or similar here
 }
@@ -236,10 +259,17 @@ function tick(root, LockManager, time) {
 	>
 		<!-- dedicated fallback image layer that won't affect container measurements -->
 		<div
-			v-if="(!has3DCapability || !el?.is3DReady) && fallbackImage"
+			v-if="!domTitle && (!has3DCapability || !el?.is3DReady) && fallbackImage"
 			class="fallback-image-layer"
 			:style="fallbackStyle"
 		></div>
+
+		<!-- plain text title, for themes that turn the 3D letters off -->
+		<h1
+			v-if="domTitle"
+			class="dom-title"
+			:style="{ '--title-scale': scale, '--title-x': `${xOffset / 8}%` }"
+		>{{ text }}</h1>
 
 		<slot />
 	</ContainerCustom3D>
@@ -251,6 +281,28 @@ function tick(root, LockManager, time) {
 
 		height: 150px;
 		position: relative;
+
+		.dom-title {
+			position: absolute;
+			inset: 0;
+			margin: 0;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			transform: translateX(var(--title-x, 0));
+			pointer-events: none;
+			z-index: 0;
+
+			font-family: "Alumni Sans", sans-serif;
+			font-weight: 700;
+			font-size: min(calc(170px * var(--title-scale, 0.7)), 15vw);
+			line-height: 1;
+			letter-spacing: 0.06em;
+			text-transform: uppercase;
+			white-space: nowrap;
+			color: var(--dom-title-color, var(--color-primary));
+			text-shadow: var(--dom-title-shadow, none);
+		}
 
 		.fallback-image-layer {
 			position: absolute;

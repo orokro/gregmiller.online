@@ -13,7 +13,7 @@
 	- Traffic is simulated (traffic.js): it never collides or gridlocks, and cars only
 	  appear off screen. It animates in parallax mode; flat mode is a still frame.
 	- The theme renders its regions itself (renderRegion) through a small post pipeline:
-	  bloom, ACES, grade, vignette and tilt-shift (post.js).
+	  bloom, ACES, grade, vignette and tilt-shift (includes/PostFX.js).
 
 	Settings (mood, tilt-shift, traffic, roof colour...) live in localStorage
 	('gm-city-settings') and can be changed from the debug console: `city`.
@@ -29,11 +29,9 @@ import { Traffic } from './includes/City/traffic.js';
 import { Kit, buildCity } from './includes/City/city.js';
 import { CarRenderer } from './includes/City/cars.js';
 import { Glow } from './includes/City/glow.js';
-import { Post } from './includes/City/post.js';
+import { Post } from './includes/PostFX.js';
 
 const SETTINGS_KEY = 'gm-city-settings';
-const FLOAT_GLOW = 0.18;		// cool glow on floating glass at night
-const SHARP_LAYER = 7;		// floating custom 3D elements: tilt-shift leaves these sharp
 
 const MOODS = {
 	night: {
@@ -110,6 +108,9 @@ export class CityTheme {
 	// no side decorations: the city is the decoration
 	static showSideItems = false;
 
+	// page titles as DOM text: the glass 3D letters don't suit the night city
+	static use3DTitles = false;
+
 	// static theme colors for UI elements
 	static themeColors = {
 		primaryColor: '#1d2430',		// window frame, sidebar, box borders: dark slate
@@ -140,6 +141,10 @@ export class CityTheme {
 		linkTextColor: '#d6dbe4',
 		cardBgColor: '#1a1f2a',
 		textHeadingColor: '#e8b64c',
+		searchIconColor: '#e8b64c',
+		sidebarCategoryColor: '#9aa3b3',
+		domTitleColor: '#ffcf6b',
+		domTitleShadow: '0 2px 6px rgba(0, 0, 0, 0.9), 0 0 22px rgba(232, 182, 76, 0.45)',
 	};
 
 
@@ -289,9 +294,6 @@ export class CityTheme {
 			manager.renderer.toneMappingExposure = prev.exposure ?? 1;
 		}
 
-		// custom 3D elements (title text etc.) back down to the page plane
-		this._liftCustomBoxes(manager, 0, true);
-
 		disposeWhenIdle(manager, () => {
 			for (const t of trash) {
 				disposeTree(t);
@@ -405,10 +407,6 @@ export class CityTheme {
 		this.city = city;
 		this.group = city.group;
 		m.scene.add(this.group);
-
-		// custom 3D elements (title text) float a little above the tallest roof
-		const top = new THREE.Box3().setFromObject(this.group).max.z;
-		this._liftZ = Number.isFinite(top) ? top + 40 * k : 0;
 
 		this._applySettings();
 		this._buildDebugLines();
@@ -554,77 +552,11 @@ export class CityTheme {
 
 
 	/**
-	 * The other themes put custom 3D elements (the 3D title text) just under the page
-	 * plane; here that's under the streets. Lift them above the rooftops, scaled down so
-	 * they keep the size they'd have on the page plane (the parallax still moves them,
-	 * which is what makes them read as floating). The engine re-measures elements back to
-	 * z = 0, so this runs every view.
-	 *
-	 * @param {ThreeManager} manager
-	 * @param {number} z - lift above the page plane
-	 * @param {boolean} [reset] - restore z = 0, scale 1
-	 * @param {boolean} [perspective] - false for flat (orthographic) renders: no size change
-	 */
-	/**
-	 * Night moods turn the environment light right down, which leaves glass and other
-	 * reflective floating elements nearly black. They get their own boost (and the glass a
-	 * faint cool glow, like a sign over the city); the original values come back on reset.
-	 *
-	 * @param {THREE.Material} m
-	 * @param {boolean} reset
-	 */
-	_litFloating(m, reset) {
-		if (!m || m.envMapIntensity === undefined) return;
-		const prev = m.userData.cityPrev;
-		if (reset) {
-			if (prev) {
-				m.envMapIntensity = prev.env;
-				if (m.emissive) { m.emissive.copy(prev.emissive); m.emissiveIntensity = prev.emissiveIntensity; }
-				delete m.userData.cityPrev;
-			}
-			return;
-		}
-		if (!prev)
-			m.userData.cityPrev = { env: m.envMapIntensity, emissive: m.emissive?.clone(), emissiveIntensity: m.emissiveIntensity };
-		const base = m.userData.cityPrev;
-		const envLevel = this.mood?.env ?? 1;
-		m.envMapIntensity = base.env * Math.min(12, Math.max(1, 0.9 / Math.max(envLevel, 0.01)));
-		if (m.emissive && m.transmission > 0) {
-			const glow = Math.max(0, 1 - envLevel) * FLOAT_GLOW;
-			m.emissive.copy(m.color).multiplyScalar(glow);
-			m.emissiveIntensity = 1;
-		}
-	}
-
-
-	_liftCustomBoxes(manager, z, reset = false, perspective = true) {
-		const camZ = manager.config.cameraZ || CFG.cameraZ;
-		const s = reset || !perspective ? 1 : Math.max(0.2, (camZ - z) / camZ);
-		manager.registeredElements?.forEach((data) => {
-			// not the page background or screen-fixed frames, just floating content
-			if (data.type !== 'customBox' || !data.group || data.fixed) return;
-			if (data.options?.name === 'app-cover-bg') return;
-			data.group.position.z = reset ? 0 : z;
-			data.group.scale.setScalar(s);
-			// on the sharp layer, so tilt-shift doesn't blur them
-			data.group.traverse((o) => {
-				if (!o.isMesh) return;
-				if (reset) o.layers.disable(SHARP_LAYER);
-				else o.layers.enable(SHARP_LAYER);
-				for (const m of Array.isArray(o.material) ? o.material : [o.material])
-					this._litFloating(m, reset);
-			});
-		});
-	}
-
-
-	/**
 	 * Before each region render: cars and lights for what's in (or near) the region.
 	 */
 	prepareView(manager, view) {
 
 		if (!this.traffic || !this.cars) return;
-		this._liftCustomBoxes(manager, this._liftZ || 0, false, view.perspective);
 		const r = view.region;
 		const rect = { x: r.x, y: r.y, w: r.w, h: r.h };
 		const k = this.layout.k;
@@ -682,7 +614,7 @@ export class CityTheme {
 				on: true,
 			};
 		}
-		this.post.render(manager.scene, manager.camera, performance.now() / 1000, screen, SHARP_LAYER);
+		this.post.render(manager.scene, manager.camera, performance.now() / 1000, screen);
 	}
 
 

@@ -101,6 +101,207 @@ const findKeyInsensitive = (obj, wantedKey) => {
 	return null;
 };
 
+/*
+	Help text for every command: `help` lists them, `help <command>` shows the details.
+	A command missing from here still works and is listed, just without a description.
+	  group:    heading it's listed under
+	  args:     argument summary shown after the name
+	  desc:     one line for the list
+	  details:  extra lines for `help <command>`
+	  params:   [name, what it does] pairs
+	  examples: [command line, what it does] pairs
+*/
+const HELP = {
+
+	// general
+	help: {
+		group: 'General', args: '[command]',
+		desc: 'List every command, or show the details of one.',
+		params: [['command', 'a command name; leave it out for the full list']],
+		examples: [['help', 'list all commands'], ['help city', 'options of the city command']],
+	},
+	commands: {
+		group: 'General',
+		desc: 'Same as help with no command.',
+	},
+	status: {
+		group: 'General',
+		desc: 'Mobile / 3D state, render tier, side items and debug vars.',
+	},
+	clear: {
+		group: 'General',
+		desc: 'Clear the console log (cls does the same).',
+	},
+	cls: {
+		group: 'General',
+		desc: 'Clear the console log.',
+	},
+	edit: {
+		group: 'General',
+		desc: 'Open the admin editor for the post you are on (or the admin dashboard).',
+	},
+
+	// themes / devices
+	theme: {
+		group: 'Themes & device', args: '[list | <index> | <name>]',
+		desc: 'List the themes or switch to one.',
+		params: [['list', 'show the themes with their index (same as no argument)'], ['index', 'theme number from the list'], ['name', 'theme name']],
+		examples: [['theme', 'list themes'], ['theme 0', 'switch to the first theme'], ['theme Glass Theme', 'switch by name']],
+	},
+	sideitems: {
+		group: 'Themes & device', args: '[true|false]',
+		desc: 'Show or hide the decorative side items; toggles with no value.',
+		examples: [['sideitems', 'toggle'], ['sideitems false', 'hide them']],
+	},
+	mobile: {
+		group: 'Themes & device', args: '[true|false]',
+		desc: 'Force mobile layout on or off; shows the current state with no value.',
+		examples: [['mobile', 'show state'], ['mobile true', 'force the mobile layout']],
+	},
+	'3don': {
+		group: 'Themes & device', args: '[true|false]',
+		desc: 'Force 3D on or off (reloads the page); shows the state with no value.',
+		examples: [['3don false', 'turn 3D off (2D themes only)'], ['3don true', 'bring 3D back']],
+	},
+	tier: {
+		group: 'Themes & device', args: '[parallax | flat | 2d | rebench]',
+		desc: 'Show the render tier, or force one for this session.',
+		params: [['parallax', 'live perspective that follows scrolling'], ['flat', 'static orthographic tiles'], ['2d', 'no 3D at all'], ['rebench', 'forget this device\'s benchmark and reload to test again']],
+		examples: [['tier', 'show the tier, why, and the GPU'], ['tier flat', 'force flat mode'], ['tier rebench', 're-run the benchmark']],
+	},
+
+	// rendering
+	render: {
+		group: 'Rendering', args: '[true|false]',
+		desc: 'Render stats (fps, frame times); true/false turns parallax on/off.',
+		examples: [['render', 'show stats'], ['render false', 'switch to flat mode']],
+	},
+	mouselight: {
+		group: 'Rendering', args: '[true|false]',
+		desc: 'Light that follows the mouse; toggles with no value.',
+		examples: [['mouselight', 'toggle'], ['mouselight true', 'turn it on']],
+	},
+	tonemapping: {
+		group: 'Rendering', args: '[none|linear|reinhard|cineon|aces]',
+		desc: 'Set the tone mapping; toggles none/aces with no value.',
+		details: ['The City theme does its own tone mapping in its post pipeline, so this has little effect there.'],
+		examples: [['tonemapping aces', 'filmic tone mapping'], ['tonemapping none', 'turn it off']],
+	},
+	exposure: {
+		group: 'Rendering', args: '[number]',
+		desc: 'Show or set the tone mapping exposure.',
+		examples: [['exposure', 'show it'], ['exposure 1.4', 'brighter']],
+	},
+	wireframe: {
+		group: 'Rendering', args: '[true|false]',
+		desc: 'Wireframe on every material; toggles each with no value.',
+		examples: [['wireframe true', 'all wireframe'], ['wireframe false', 'back to normal']],
+	},
+	snapshot: {
+		group: 'Rendering',
+		desc: 'Open a PNG of the 3D canvas in a new tab (allow popups).',
+	},
+	list: {
+		group: 'Rendering',
+		desc: 'List the registered 3D elements with their position and scale.',
+	},
+
+	// background plane
+	bg: {
+		group: 'Background plane', args: '[true|false]',
+		desc: 'Show or hide the background plane; toggles with no value.',
+		examples: [['bg false', 'hide it']],
+	},
+	'bg-color': {
+		group: 'Background plane', args: '<color>',
+		desc: 'Set the background plane colour (default #FFFFFF).',
+		params: [['color', 'any CSS colour three.js understands: #rrggbb, a name, rgb(...)']],
+		examples: [['bg-color #202830', 'dark slate'], ['bg-color pink', 'by name']],
+	},
+	'bg-shadows': {
+		group: 'Background plane', args: '[true|false]',
+		desc: 'Whether the background plane receives shadows; toggles with no value.',
+	},
+	'bg-lighting': {
+		group: 'Background plane', args: '[true|false]',
+		desc: 'Lit (MeshStandard) or unlit (MeshBasic) background; toggles with no value.',
+	},
+
+	// city
+	city: {
+		group: 'City theme', args: '[option] [value]',
+		desc: 'City Theme settings (only while it is active); status with no option.',
+		details: ['Settings are saved in this browser and kept between visits.', 'true/false options toggle when the value is left out.'],
+		params: [
+			['tilt [true|false]', 'tilt-shift miniature blur'],
+			['mood night|dusk|day', 'lighting mood'],
+			['traffic <0.3-4>', 'traffic density, cars per 1000px of road'],
+			['roofs <0-1>', 'roof colour saturation'],
+			['rooftones [true|false]', 'per-building roof colours'],
+			['roofuv [true|false]', 'varied roof texture offsets'],
+			['pause [true|false]', 'freeze the traffic'],
+			['lanes [true|false]', 'lane / route debug overlay'],
+		],
+		examples: [['city', 'status and options'], ['city tilt false', 'tilt-shift off'], ['city mood dusk', 'dusk lighting'], ['city traffic 2', 'busier streets']],
+	},
+
+	// garden
+	garden: {
+		group: 'Garden theme', args: '[option] [value]',
+		desc: 'Garden Theme settings (only while it is active); status with no option.',
+		details: ['Settings are saved in this browser and kept between visits.'],
+		params: [['grade [true|false]', 'colour grade (bloom, levels, vignette); toggles with no value'], ['tilt [true|false]', 'tilt-shift miniature blur (needs the grade on); toggles with no value']],
+		examples: [['garden', 'status'], ['garden grade false', 'plain render, to compare'], ['garden tilt', 'toggle tilt-shift']],
+	},
+};
+
+/**
+ * Logs the full command list, grouped, one line each.
+ *
+ * @param {string[]} names - every registered command
+ */
+const logHelpList = (names) => {
+	const groups = new Map();
+	for (const name of names) {
+		const g = HELP[name]?.group || 'Other';
+		if (!groups.has(g)) groups.set(g, []);
+		groups.get(g).push(name);
+	}
+	const label = (n) => (HELP[n]?.args ? `${n} ${HELP[n].args}` : n);
+	const width = Math.min(34, Math.max(...names.map(n => label(n).length)) + 2);
+	log('Commands (help <command> for details):');
+	for (const [g, list] of groups) {
+		log(`\n${g}`);
+		for (const n of list) {
+			const l = label(n);
+			const pad = l.length < width ? l.padEnd(width) : `${l}\n${''.padEnd(width + 2)}`;
+			log(`  ${pad}${HELP[n]?.desc || ''}`);
+		}
+	}
+};
+
+/**
+ * Logs one command's details: usage, description, parameters, examples.
+ *
+ * @param {string} name
+ */
+const logHelpFor = (name) => {
+	const h = HELP[name] || {};
+	log(`${name}${h.args ? ' ' + h.args : ''}`);
+	log(`  ${h.desc || 'No description yet.'}`);
+	for (const d of h.details || []) log(`  ${d}`);
+	if (h.params?.length) {
+		const w = Math.max(...h.params.map(p => p[0].length)) + 2;
+		log('Parameters:');
+		for (const [p, d] of h.params) log(`  ${p.padEnd(w)}${d}`);
+	}
+	if (h.examples?.length) {
+		const w = Math.max(...h.examples.map(e => e[0].length)) + 2;
+		log('Examples:');
+		for (const [e, d] of h.examples) log(`  ${e.padEnd(w)}${d}`);
+	}
+};
+
 const commands = computed(() => {
 
 	const findBgPlane = (manager) => {
@@ -596,6 +797,31 @@ const commands = computed(() => {
 		}
 	},
 
+	garden: async (...args) => {
+		const manager = await getThree();
+		const theme = manager && manager.currentTheme;
+		if (!theme || theme.constructor.name !== 'GardenTheme' || typeof theme.setOption !== 'function') {
+			log('The garden command only works while the Garden Theme is active.');
+			return;
+		}
+		const usage = 'Usage: garden grade [true|false]   garden tilt [true|false]';
+		if (!args.length) {
+			log(theme.describe());
+			log(usage);
+			return;
+		}
+		const sub = String(args[0]).toLowerCase();
+		const labels = { grade: 'Colour grade', tilt: 'Tilt-shift' };
+		if (labels[sub]) {
+			const v = (args[1] === true || args[1] === false) ? args[1] : !theme.settings[sub];
+			theme.setOption(sub, v);
+			log(`${labels[sub]} ${v ? 'ON' : 'OFF'}.`);
+			if (sub === 'tilt' && v && !theme.settings.grade) log('(Tilt-shift needs the grade on: garden grade true)');
+			return;
+		}
+		log(`Unknown garden option "${sub}". ${usage}`);
+	},
+
 	cls: () => {
 		clearLog();
 	},
@@ -631,13 +857,33 @@ const commands = computed(() => {
 		log(`Side items set to ${v ? 'ON' : 'OFF'}.`);
 	},
 
-	commands: () => {
-		const cmdKeys = Object.keys(commands.value);
-		const varKeys = Object.keys(debugVars.value || {});
-		log(`Available commands: ${cmdKeys.join(', ')}`);
-		if (varKeys.length > 0) {
-			log(`Available debug vars: ${varKeys.join(', ')}`);
+	help: (...args) => {
+		const names = Object.keys(commands.value);
+		if (args.length) {
+			const want = String(args[0]).toLowerCase();
+			const name = names.find(n => n.toLowerCase() === want);
+			if (name) { logHelpFor(name); return; }
+			const vars = debugVars.value || {};
+			const v = findKeyInsensitive(vars, String(args[0]));
+			if (v) {
+				log(`${v} is a debug var (currently ${String(vars[v].value)}).`);
+				log(`  Set it with: ${v} <value>   (no value sets it to true)`);
+				return;
+			}
+			log(`No command called "${args[0]}". Type help for the list.`);
+			return;
 		}
+		logHelpList(names);
+		const varKeys = Object.keys(debugVars.value || {});
+		if (varKeys.length > 0) {
+			log(`\nDebug vars (set with: <name> <value>)`);
+			log(`  ${varKeys.join(', ')}`);
+		}
+		log('\nSeparate several commands with ; to run them in one line.');
+	},
+
+	commands: () => {
+		commands.value.help();
 	},
 
 } });
@@ -701,7 +947,7 @@ const runCommand = (rawLine) => {
 			continue;
 		}
 
-		log(`Unknown command/var: "${head}". Try: status`);
+		log(`Unknown command/var: "${head}". Type help for the list.`);
 	}
 };
 
@@ -713,7 +959,7 @@ const onKeyDown = (e) => {
 		e.preventDefault();
 		isOpen.value = !isOpen.value;
 		if (isOpen.value) {
-			log('Debug console opened. Type "status" for info.');
+			log('Debug console opened. Type "help" for commands, "status" for info.');
 			focusInput();
 		}
 		return;

@@ -590,6 +590,23 @@ export class ThreeManager {
 
 
 	/**
+	 * Lets a theme swap the material of the 3D page titles (DynamicText3D), e.g. corten
+	 * steel in the garden instead of the default glass. Titles built later pick it up from
+	 * this.titleMaterial; null puts every title back on its own material.
+	 *
+	 * @param {THREE.Material|null} material
+	 */
+	setTitleMaterial(material) {
+		this.titleMaterial = material || null;
+		this.scene.traverse((o) => {
+			if (o.isMesh && o.userData.titleText)
+				o.material = this.titleMaterial || o.userData.baseMaterial || o.material;
+		});
+		this.requestRender(true);
+	}
+
+
+	/**
 	 * Updates the background cover component (app-cover-bg) with a new configuration.
 	 *
 	 * @param {THREE.Material} material - The new material to use

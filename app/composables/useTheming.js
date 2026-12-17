@@ -24,6 +24,9 @@ const currentTheme = shallowRef(null);
 // whether to show side items (decorations on the left/right of the content)
 const showSideItems = ref(false);
 
+// whether page titles are 3D letters (false: plain DOM text, for themes the 3D titles don't suit)
+const use3DTitles = ref(true);
+
 // get object with default theme colors
 function getThemeColorsDefaults() {
 	return {
@@ -56,6 +59,10 @@ function getThemeDefaults() {
 		linkTextColor: themeColors.value.primaryColor,
 		cardBgColor: 'rgba(255, 255, 255, 1)',
 		textHeadingColor: themeColors.value.primaryColor,
+		searchIconColor: themeColors.value.primaryColor,
+		sidebarCategoryColor: '#333',
+		domTitleColor: themeColors.value.primaryColor,
+		domTitleShadow: 'none',
 	};
 }
 
@@ -93,6 +100,10 @@ const themeCSSVars = computed(() => {
 		--link-text-color: ${themeStyles.value.linkTextColor};
 		--card-bg-color: ${themeStyles.value.cardBgColor};
 		--text-heading-color: ${themeStyles.value.textHeadingColor};
+		--search-icon-color: ${themeStyles.value.searchIconColor};
+		--sidebar-category-color: ${themeStyles.value.sidebarCategoryColor};
+		--dom-title-color: ${themeStyles.value.domTitleColor};
+		--dom-title-shadow: ${themeStyles.value.domTitleShadow};
 	`;
 });
 
@@ -139,6 +150,9 @@ const setTheme = (theme) => {
 
 	// set side items visibility based on theme default (defaults to false if not specified)
 	showSideItems.value = !!themeEntry.themeClass.showSideItems;
+
+	// 3D page titles unless the theme opts out
+	use3DTitles.value = themeEntry.themeClass.use3DTitles !== false;
 
 	// check for URL override (?sideitems=true or #sideitems)
 	if (process.client) {
@@ -218,6 +232,7 @@ export function useTheming() {
 		themeColors,
 		themeCSSVars,
 		showSideItems,
+		use3DTitles,
 
 		// theme utilities
 		addTheme,
