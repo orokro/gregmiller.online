@@ -285,8 +285,10 @@ const sideBarWidth = computed(() => {
 		overflow-y: auto;
 		-webkit-overflow-scrolling: touch;
 
-		// slide out when search results are present
-		transform: translateX(0%);
+		// slide out when search results are present. No transform the rest of the time: an
+		// always-on transform makes this rounded scroller its own GPU layer, and with the
+		// rows at fractional pixel offsets that can leave 1-2px unpainted (black) seams
+		transform: none;
 		transition: transform 220ms linear;
 
 		// category row

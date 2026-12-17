@@ -65,6 +65,9 @@ function close() {
 		position: relative;
 		height: 43px;
 
+		// keep the hover pattern's blend inside the row (it only overlays the row colour)
+		isolation: isolate;
+
 		// spacing
 		margin-bottom: 2px;
 

@@ -6,7 +6,7 @@
 -->
 <script setup>
 import * as THREE from 'three';
-import { ref, watch } from 'vue';
+import { onBeforeUnmount, ref, watch } from 'vue';
 import ContainerCustom3D from '../ContainerCustom3D.vue';
 import { useThree } from '../../composables/useThree';
 
@@ -31,10 +31,11 @@ const props = defineProps({
 		type: Object,
 		default: () => ({ x: 0, y: 0, z: 0 })
 	},
-	// Whether to wait until the model is near the viewport to load
+	// Wait until the model is near the viewport (within ~1.5 screens) before loading it,
+	// so a page's side items don't all decode / upload / compile at once on load
 	lazy: {
 		type: Boolean,
-		default: false
+		default: true
 	}
 });
 
@@ -57,18 +58,56 @@ async function loadModel(manager, modelName) {
 		return null;
 	}
 
-	// If the model has multiple root nodes, group them so we can transform it as one unit
+	// The loaded scene is cached and shared: clone it (geometry / materials / textures stay
+	// shared) instead of moving its nodes out, so the same model can be placed more than
+	// once and later loads still find it intact.
+	//
+	// As before, the props transform is applied to the model's root node (overwriting it);
+	// several root nodes get grouped and the group takes it. The optimized decor models have
+	// an empty root node on top for this, so their own transforms survive.
 	if (gltfScene.children.length > 1) {
 		const group = new THREE.Group();
-		// Clone children array to avoid modification issues during loop
-		[...gltfScene.children].forEach(child => {
-			group.add(child);
-		});
+		gltfScene.children.forEach(child => group.add(child.clone(true)));
 		return group;
 	}
-	
-	return gltfScene.children[0] || gltfScene;
+
+	return (gltfScene.children[0] || gltfScene).clone(true);
 }
+
+
+/**
+ * Resolves once the element is within ~1.5 screens of the viewport (or right away when
+ * not lazy / no IntersectionObserver). Rejected if the component unmounts first.
+ */
+let nearObserver = null;
+let cancelNear = null;
+let nearPromise = null;
+function whenNearViewport() {
+	const node = el.value?.$el;
+	if (!props.lazy || !node || typeof IntersectionObserver === 'undefined')
+		return Promise.resolve();
+	if (nearPromise)
+		return nearPromise;			// a rebuild while still waiting shares the same wait
+	return nearPromise = new Promise((resolve, reject) => {
+		cancelNear = () => reject(new Error('unmounted'));
+		nearObserver = new IntersectionObserver((entries) => {
+			if (entries.some(e => e.isIntersecting)) {
+				nearObserver.disconnect();
+				nearObserver = null;
+				cancelNear = null;
+				resolve();
+			}
+		}, { rootMargin: '150% 50% 150% 50%' });
+		nearObserver.observe(node);
+	});
+}
+
+onBeforeUnmount(() => {
+	nearObserver?.disconnect();
+	nearObserver = null;
+	cancelNear?.();
+	cancelNear = null;
+});
 
 /**
  * Applies the current props to the model object
@@ -103,6 +142,13 @@ async function build(defaultBuild, customRoot, manager, rebuildCustom, signalRea
 	if (modelObj) {
 		customRoot.empties.center.remove(modelObj);
 		modelObj = null;
+	}
+
+	// lazy: wait until it's about to scroll into view
+	try {
+		await whenNearViewport();
+	} catch {
+		return;		// unmounted while waiting
 	}
 
 	modelObj = await loadModel(manager, props.model);
